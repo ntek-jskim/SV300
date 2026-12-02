@@ -1585,6 +1585,25 @@ static error_t apiLogoInfo(HttpConnection *c)
 	return httpCloseStream(c);
 }
 
+/* [26/12/02] GET /api/fsinfo — NOR 남은 공간·조각 모음 결과(Administration System Status).
+ *  FS_task 가 1시간마다 점검한 값만 돌려준다(FS 접근 없음). 시각은 UTC epoch, 0 = 없음 */
+static error_t apiFsInfo(HttpConnection *c)
+{
+	char b[200];
+	FS_MAINT_INFO fi;
+
+	fsMaintGetInfo(&fi);
+	if (beginJson(c)) return ERROR_WRITE_FAILED;
+	snprintf(b, sizeof(b),
+		"{\"ok\":true,\"valid\":%u,\"free\":%u,\"chk\":%u,\"dfTs\":%u,\"dfRc\":%d,\"dfMs\":%u,"
+		"\"dfFrom\":%u,\"dfTo\":%u,\"dfCnt\":%u,\"dfPost\":%u}",
+		(unsigned)fi.valid, (unsigned)fi.freeKB, (unsigned)fi.checkTs, (unsigned)fi.defragTs, (int)fi.defragRc,
+		(unsigned)fi.defragMs, (unsigned)fi.defragKb0, (unsigned)fi.defragKb1, (unsigned)fi.defragCnt,
+		(unsigned)fi.postponed);
+	w(c, b);
+	return httpCloseStream(c);
+}
+
 /* GET /api/logo — 이미지 스트림(512B 단위, 읽을 때만 FS 잠금). 웹은 ?v=버전 을 붙여 요청 → 브라우저 캐시 */
 static error_t apiLogoGet(HttpConnection *c)
 {
@@ -2668,7 +2687,14 @@ static const char INDEX_HTML[] =
 "var CMDS=[{g:'System',l:'Factory Reset',addr:7814,danger:2,btn:'fr'},{g:'System',l:'Reboot',addr:7798,danger:1,note:'reboot',btn:'rb'},{g:'System',l:'Set Time',addr:7788,utc:1}];\n"
 /* [26/11/19] System Status — 종전 General 'Status' 카드(METER_INFO 7092~7101). Administration 에서 1초마다 갱신 */
 "var SYSST=['Heart Bit','Modbus RX','Alarm STS','Event STS','RSTP STS #0','RSTP STS #1','SNTP STS','DEV STS','NET STS','TOT STS'];\n"
-"function sysStat(){if(!$('ss0'))return Promise.resolve();return j('/api/regs?addr=7092&n=10').then(function(r){if(!r.d||!r.d.ok)return;SYSST.forEach(function(l,k){var e=$('ss'+k);if(e)e.textContent=r.d.words[k];});});}\n"
+"function sysStat(){if(!$('ss0'))return Promise.resolve();return Promise.all([j('/api/regs?addr=7092&n=10').then(function(r){if(!r.d||!r.d.ok)return;SYSST.forEach(function(l,k){var e=$('ss'+k);if(e)e.textContent=r.d.words[k];});}),fsStat().catch(function(){})]);}\n"
+/* [26/12/02] NOR 남은 공간·조각 모음 결과(/api/fsinfo, FS_task 1시간 점검값) — 콘솔 없이 원격 장비 상태 확인용 */
+"var FSST=['NOR Free','NOR Checked','Last Defrag','Defrag Result'];\n"
+"function kbs(k){return k>=1024?(k/1024).toFixed(1)+' MB':k+' KB'}\n"
+"function fsStat(){return j('/api/fsinfo').then(function(r){var d=r.d;if(!d||!d.ok)return;\n"
+" var v=[d.valid?kbs(d.free):'-',d.valid?ts2(d.chk):'-',d.dfTs?ts2(d.dfTs):'-',\n"
+"  d.dfTs?((d.dfRc?'FAIL '+d.dfRc:'OK')+' '+(d.dfMs/1000).toFixed(1)+'s, '+kbs(d.dfFrom)+' \\u2192 '+kbs(d.dfTo)):(d.dfPost?'postponed x'+d.dfPost:'-')];\n"
+" FSST.forEach(function(l,k){var e=$('fs'+k);if(e){e.textContent=v[k];e.title=v[k];}});});}\n"
 "var SYSICO={fr:\"<svg viewBox='0 0 24 24' stroke-width='1.25'><path d='M19 14v-2h2l-9 -9l-9 9h2v7a2 2 0 0 0 2 2h2.5'/><path d='M9 21v-6a2 2 0 0 1 2 -2h2a2 2 0 0 1 1.75 1.032'/><path d='M15.536 17.586a2.123 2.123 0 0 0 -2.929 0a1.951 1.951 0 0 0 0 2.828c.809 .781 2.12 .781 2.929 0c.809 -.781 -.805 .778 0 0l1.46 -1.41l1.46 -1.419'/><path d='M15.54 17.582l1.46 1.42l1.46 1.41c.809 .78 -.805 -.779 0 0s2.12 .781 2.929 0a1.951 1.951 0 0 0 0 -2.828a2.123 2.123 0 0 0 -2.929 0'/></svg>\",\n"
 " rb:\"<svg viewBox='0 0 24 24' stroke-width='2'><line x1='12' y1='6' x2='12' y2='12'/><path d='M17 7.5a6.5 6.5 0 1 1-10 0'/></svg>\"};\n"
 /* 'Command' 탭은 사이드바 Maintenance 페이지로 옮겼다 (loadCommand) */
@@ -2820,7 +2846,8 @@ static const char INDEX_HTML[] =
 " if(IS_ADMIN)h+=\"<div class='setcard'><h3>Firmware Update</h3><div class='srow'><span class='sk'>File (.bin)</span><span style='display:flex;gap:8px;align-items:center'><input type='file' id='fwFile' accept='.bin' style='display:none' onchange='fwFileSel()'><button class='btn' \"+(IS_ADMIN?'':'disabled')+\" onclick='fwPick()'>Choose File</button><span id='fwFName' style='color:var(--muted)'>No file selected</span></span></div><div class='srow'><span class='sk'>Status</span><span class='sv' id='fwStat'>-</span></div><div class='srow'><span></span><span style='display:flex;gap:8px'><button class='btn' \"+(IS_ADMIN?'':'disabled')+\" onclick='fwUpload()'>Upload</button><button class='btn warn' id='fwApplyBtn' disabled onclick='fwApply()'>Apply &amp; Reboot</button><button class='btn' onclick='fwClear()'>Clear</button></span></div></div>\";\n"
 /* [26/11/20] Test Mode 카드(admin) — Configuration Metering 에서 옮김. 값은 /api/general card 7, 저장은 tmSave */
 " if(IS_ADMIN)h+=\"<div class='setcard' id='tmCard'><h3>Test Mode</h3><div id='tmBody'><p class='stub'>loading...</p></div><div class='srow'><span></span><button class='btn primary' onclick='tmSave()'>Save</button></div><div class='setnote'>Outputs <b>random test data instead of measured values</b>. Applies after reboot &mdash; keep OFF in the field.</div></div>\";\n"
-" h+=\"<div class='setcard'><h3>System Status</h3><div class='sstg'>\"+SYSST.map(function(l,k){return \"<div><span class='sk' title='\"+l+\"'>\"+l+\"</span><span class='sv' id='ss\"+k+\"'>-</span></div>\";}).join('')+'</div></div>';\n"
+" h+=\"<div class='setcard'><h3>System Status</h3><div class='sstg'>\"+SYSST.map(function(l,k){return \"<div><span class='sk' title='\"+l+\"'>\"+l+\"</span><span class='sv' id='ss\"+k+\"'>-</span></div>\";}).join('')\n"
+"  +FSST.map(function(l,k){return \"<div><span class='sk' title='\"+l+\"'>\"+l+\"</span><span class='sv' id='fs\"+k+\"'>-</span></div>\";}).join('')+'</div></div>';\n"
 /* [26/11/19] 사이드바 로고 변경(SV900 'Change Logo') — PNG/JPG/GIF/WEBP ≤64KB, SVG 제외. 기본=글자 'SV300' */
 " if(IS_ADMIN)h+=\"<div class='setcard'><h3>Sidebar Logo</h3><div class='srow'><span class='sk'>Current</span><span class='lgpv' id='lgPv'></span></div><div class='srow'><span class='sk'>File</span><span style='display:flex;gap:8px;align-items:center'><input type='file' id='lgFile' accept='image/png,image/jpeg,image/gif,image/webp' style='display:none' onchange='lgSel()'><button class='btn' onclick='lgPick()'>Choose File</button><span id='lgName' style='color:var(--muted)'>No file selected</span></span></div><div class='srow'><span class='sk'>Status</span><span class='sv' id='lgStat'>-</span></div><div class='srow'><span></span><span style='display:flex;gap:8px'><button class='btn primary' onclick='lgUp()'>Upload</button><button class='btn' onclick='lgReset()'>Default (Text)</button></span></div><div class='setnote'>PNG, JPG, GIF, WEBP &middot; max 64 KB &middot; shown at the top of the sidebar (height 40 px).</div></div>\";\n"
 " $('mBody').innerHTML=\"<div class='setgrid adm'>\"+h+'</div>';$('mNote').textContent=IS_ADMIN?'Reboot/Init.':'Viewer: no execute.';logoSet(LOGO_V);tmLoad();\n"
@@ -3196,6 +3223,7 @@ static error_t webRequestCallback(HttpConnection *c, const char_t *uri)
 		if (!strcmp(uri, "/api/snmp"))         return apiSnmpGet(c);
 		if (!strcmp(uri, "/api/remotelog"))    return apiRemoteLog(c);
 		if (!strcmp(uri, "/api/logoinfo"))     return apiLogoInfo(c);
+		if (!strcmp(uri, "/api/fsinfo"))       return apiFsInfo(c);
 		if (!strcmp(uri, "/api/logo"))         return apiLogoGet(c);
 		if (!strncmp(uri, "/api/regs", 9))     return apiRegs(c);
 		return webJsonStatus(c, 404, "{\"ok\":false,\"error\":\"notfound\"}");

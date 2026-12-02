@@ -47,7 +47,7 @@ static int qualWeekReadTail(const char *path, uint32_t *ptailSize) {
 	uint8_t extra;
 
 	*ptailSize = 0;
-	fp = fopen(path, "rb");
+	fp = fsSafeOpenRead(path);
 	if (fp == NULL) {
 		return 0;
 	}
@@ -228,6 +228,23 @@ static FILE *pqFopenLocked(const char *path, const char *mode) {
 		for (n = 0; n < PQ_TRIM_MAX && trimQualLogStep_nolock(0); n++) {
 		}
 		fp = fopen(path, mode);
+	}
+	return fp;
+}
+
+/* [26/12/02] qw 다시 쓰기용 — 임시 파일 경유(fsSafeOpen/fsSafeClose). 열기 실패 시 pqFopenLocked 처럼 정리 후 재시도.
+ *  종전 "wb" 는 10분마다 옛 qw 를 지우고 새로 만들어, 공간이 없으면 주간 파일이 사라졌다(26/12/02 실기 pq_qw_20261129). */
+static FILE *pqSafeOpenLocked(const char *path) {
+	FILE *fp;
+
+	ensureLogPqDir();
+	fp = fsSafeOpen(path);
+	if (fp == NULL) {
+		int n;
+
+		for (n = 0; n < PQ_TRIM_MAX && trimQualLogStep_nolock(0); n++) {
+		}
+		fp = fsSafeOpen(path);
 	}
 	return fp;
 }
@@ -476,15 +493,12 @@ int createQualWeekData(char *path, QualWeek *pqw) {
 	
 	printf("writeQualWeekData (%s) ...\n", path);
 	pqFsLock();
-	fp = pqFopenLocked(path, "wb");
+	fp = pqSafeOpenLocked(path);
 	if (fp == NULL) {
 		printf("Can't open file(%s)\n", path);
 		res = -1;
-	} else {
-		if (fwrite(pqw, sizeof(QualWeek), 1, fp) != 1) {
-			res = -1;
-		}
-		fclose(fp);
+	} else if (fsSafeClose(path, fp, fwrite(pqw, sizeof(QualWeek), 1, fp) == 1) != 0) {
+		res = -1;
 	}
 	pqFsUnlock();
 	return res;
@@ -508,40 +522,20 @@ static int updateQualWeekData(const char *path, const QualWeek *pWeekSnap,
 		return -1;
 	}
 
-	/* RL-FlashFS: r+/r+b 갱신 실패 회피 — wb 재기록 + 기존 이벤트 tail 보존 */
-	fp = pqFopenLocked(path, "wb");
+	/* RL-FlashFS: r+/r+b 갱신 실패 회피 — 헤더 + 기존 이벤트 tail + 새 이벤트를 임시 파일에 한 번에 쓰고 교체.
+	 *  [26/12/02] 종전: wb 재기록 후 ab 로 이벤트 추가(2번 쓰기) — 공간이 없으면 wb 에서 옛 파일만 지워져 주간 파일 유실 */
+	fp = pqSafeOpenLocked(path);
 	if (fp == NULL) {
 		printf("updateQualWeekData, Can't open file(%s)\n", path);
 		pqFsUnlock();
 		return -1;
 	}
-
-	if (fwrite(pWeekSnap, sizeof(QualWeek), 1, fp) != 1) {
-		printf("updateQualWeekData, fwrite failed(%s)\n", path);
-		fclose(fp);
-		pqFsUnlock();
-		return -1;
-	}
-	if (tailSize > 0 && fwrite(qw_tail_buf, 1, tailSize, fp) != tailSize) {
-		printf("updateQualWeekData, tail fwrite failed(%s)\n", path);
-		fclose(fp);
-		pqFsUnlock();
-		return -1;
-	}
-	fclose(fp);
-
-	if (evCount > 0) {
-		fp = pqFopenLocked(path, "ab");
-		if (fp == NULL) {
-			printf("updateQualWeekData, Can't append events(%s)\n", path);
-			res = -1;
-		} else if (fwrite(pEv, sizeof(EVENT_LOG), evCount, fp) != (size_t)evCount) {
-			printf("updateQualWeekData, event fwrite failed(%s)\n", path);
-			fclose(fp);
-			res = -1;
-		} else {
-			fclose(fp);
-		}
+	if (fsSafeClose(path, fp,
+			fwrite(pWeekSnap, sizeof(QualWeek), 1, fp) == 1 &&
+			(tailSize == 0 || fwrite(qw_tail_buf, 1, tailSize, fp) == tailSize) &&
+			(evCount <= 0 || fwrite(pEv, sizeof(EVENT_LOG), evCount, fp) == (size_t)evCount)) != 0) {
+		printf("updateQualWeekData, write failed(%s), old file kept\n", path);
+		res = -1;
 	}
 
 	pqFsUnlock();
@@ -659,7 +653,7 @@ int readQualWeekData(char *path, QualWeek *pqw) {
 
 	printf("readQualWeekData (%s) ...\n", path);
 	pqFsLock();
-	fp = fopen(path, "rb");
+	fp = fsSafeOpenRead(path);
 	if (fp == NULL) {
 		printf("readQualWeekData, no file(%s)\n", path);
 		res = -1;

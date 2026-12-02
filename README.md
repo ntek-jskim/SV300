@@ -65,11 +65,30 @@ CycloneTCP(웹·Modbus TCP·FTP·mDNS·SNMP·MQTT) + RTX, 내장웹(web.c) + 외
 - `src/fft.c` 는 **CP949** — UTF-8 로 저장하면 한글 주석이 깨진다
 - 커밋 시 [FWUPDATE](FWUPDATE) 에 `YYYY/MM/DD : 내용` 추가 (CLAUDE.md 규칙). FW 버전·빌드일은 [meter.c](src/meter.c#L15) `FW_VER` / `FW_BUILD_*`
 
+### 2.3 EMC(SDRAM 버스) 방사 저감 설정 — [board_sysinit.c](lpc_board/boards_43xx/board_sysinit.c) (26/11/25 `fb7a443`)
+- **목적**: 방사시험 **102MHz** 대역(= 코어 204MHz ÷ 2 = SDRAM 클럭 `EMC_CLK` 기본파)과 SDRAM 클럭 링잉(오버/언더슈트)을 SW 로 낮춘다
+- 파일 맨 앞 매크로 2개로 켜고 끈다(Keil Define 으로 덮어쓰기 가능)
+
+| 매크로 | 기본값 | 동작 | 원복 |
+|---|---|---|---|
+| `EMC_IO_SLEW` | `0` | SDRAM 데이터 D0~D31·주소 A0~A14·제어(DYCS0·WE·CAS·RAS·CKE·DQM0~3) **약 56핀을 저속 slew** → 엣지 완만, 고조파·링잉 감소 | `SCU_MODE_HIGHSPEEDSLEW_EN` |
+| `EMC_DISABLE_UNUSED_CLK` | `1` | 클럭 핀 **NXP 권장 구성(B)**: CLK0·CLK2 = FUNC5(`EMC_CLK01`/`EMC_CLK23`, 고속 slew 유지), **CLK1·CLK3 = FUNC1(CLKOUT)+pull-down** → EMC 클럭 토글 제거 | `0` = 구성(A) CLK0~3 모두 FUNC0 |
+
+- ★**CLK2 는 끄면 안 된다**: 기판에 연결돼 있지 않아도 32비트 버스에서 **D16~D31 읽기 시점 기준**(read data capture clock)으로 쓰인다. CLK0 = D0~D15 기준 + SDRAM 클럭 구동
+- CLK1·CLK3 의 CLKOUT 은 `CLK_BASE_OUT` 이 전원 꺼짐(`CLKINPUT_PD`, [sysinit_18xx_43xx.c](lpc_chip/chip_18xx_43xx/sysinit_18xx_43xx.c))이라 토글하지 않는다 — CLKOUT 을 다른 용도로 켜면 이 핀으로 나가므로 주의
+- 바꾸지 않은 것: 이더넷 RMII 핀(고속 slew 유지), 클럭 지연 `EMCDELAYCLK`(CLK0_DELAY 5), SDRAM 타이밍. 핀 구동 세기(drive strength)는 EMC 핀 대부분이 지원하지 않고, 3.3V 신호 진폭은 SW 로 바꿀 수 없다
+- **상태**: 커밋 당시 미컴파일 → 26/12/02 `SV300_3CH_app_16M` 0E 빌드, 사무실 장비(192.168.108.125)에 올려 부팅·계측·웹·NOR 동작 정상. **남은 것: 아래 2·4번**
+  1. `SV300_3CH_app_16M` 0E/0W, 부팅·웹·파형·FFT(SDRAM `EXT_RAM` 버퍼) 정상
+  2. SDRAM 32비트 읽기/쓰기 패턴 시험 — 특히 **상위 16비트(D16~D31)** 오류 없음
+  3. 24시간 운전에서 리셋·HardFault 없음 (`hardfault_dump`)
+  4. 방사 재측정: 102MHz 와 고조파(204·306MHz…) 레벨 비교. 이상 시 매크로를 하나씩 원복해 원인 분리
+- 근본 대책은 HW 병행: `EMC_CLK` 직렬 종단 저항(22~47Ω, 드라이버 가까이), 클럭 배선 짧게·연속 GND 기준면
+
 ---
 
 ## 3. 메모리 사용 현황 (일정 마감 시 갱신)
 
-> 기준: **2026-11-20**, 필드 타깃 `SV300_3CH_app_16M`(`SV300_3CH_app` 동일), 11/20 마감 커밋 빌드(UTC 시계·FFT 3초·Max/Min·내장웹 SV900 설정·관리·PQ·Report 주 선택 포함), 0E/0W.
+> 기준: **2026-12-02**, 필드 타깃 `SV300_3CH_app_16M`(`SV300_3CH_app` 동일), 12/02 마감 커밋 빌드(EMC 방사 저감·NOR 유지관리·usrApp.bin 삭제·웹 NOR 타일 포함), 0E/2W(L6314W 무해).
 > 수치 출처: `keil/<타깃>.map` 의 Load/Execution Region. NOR 사용량은 장비 콘솔 `DIR`(파일 합계·`bytes free`)로 확인한다.
 
 ### 3.1 내부 메모리 (LPC4357)
@@ -77,11 +96,11 @@ CycloneTCP(웹·Modbus TCP·FTP·mDNS·SNMP·MQTT) + RTX, 내장웹(web.c) + 외
 | 영역 | 주소 | 용도 | 크기 | 사용 | 남음 |
 |---|---|---|---|---|---|
 | Flash Bank A — 부트로더 | 0x1A000000 | `SV300_boot` (약 67KB, 섹터 0~8) | 128KB | 약 67KB | 앱 배치 경계 — 쓰지 않음 |
-| **Flash Bank A — 앱** | 0x1A020000 | 펌웨어 코드·상수·초기값, 내장웹(gzip 36,122B) | 384KB (0x60000) | **357,748B** | **35,468B (34.6KB, 9.0%)** |
+| **Flash Bank A — 앱** | 0x1A020000 | 펌웨어 코드·상수·초기값, 내장웹(gzip 36,373B) | 384KB (0x60000) | **362,328B** | **30,888B (30.2KB, 7.9%)** |
 | Flash Bank B | 0x1B000000 | 미사용 | 512KB | 0 | 512KB — 앱 확장 후보(부트로더·scatter 변경 필요) |
 | EEPROM | 0x20040000 | 교정값 `METER_CAL`(836B, `storeHwSettings`) | 16KB | 836B | 약 15.2KB |
-| SRAM 0x2000 (RW_IRAM1) | 0x20000000 | RW/ZI 변수 | 64KB | 57,296B | 8,240B |
-| SRAM 0x1000 (RW_IRAM2) | 0x10000000 | RW/ZI 변수 | 32KB | 24,528B | 8,240B |
+| SRAM 0x2000 (RW_IRAM1) | 0x20000000 | RW/ZI 변수 | 64KB | 57,440B | 8,096B |
+| SRAM 0x1000 (RW_IRAM2) | 0x10000000 | RW/ZI 변수 | 32KB | 24,684B | 8,084B |
 | SRAM 스택 | 0x10082000 | MSP 스택 | 32KB | 32KB(고정) | — |
 
 ### 3.2 외부 메모리
@@ -89,11 +108,18 @@ CycloneTCP(웹·Modbus TCP·FTP·mDNS·SNMP·MQTT) + RTX, 내장웹(web.c) + 외
 | 장치 | 용도 | 크기 | 사용 | 남음 |
 |---|---|---|---|---|
 | **SDRAM** (0x28000000) | 힙 1MB(`ARM_LIB_HEAP`) + `RW_RAM1`(EXT_RAM: 파형·FFT·로그 버퍼, meter/iom/소켓/RTX/FS 변수) | 32MB | 힙 1MB + 5,727,080B = **약 6.46MB** | **약 25.5MB** |
-| **SPI NOR** (HWV2 `MX25L12835F`) | RL-FlashFS(EFS) 전체: `settings.dat`, 알람·PQE 정의, PQ 주/일 보고서(`pq_q*`), 에너지 로그(15분·일·월), 트렌드, 파형 캡처, 이벤트 로그, `\system\snmp.d`(engineBoots), 웹 세션키·원격로그인 기록, 웹 사이드바 로고 `\system\logo.d`(최대 64KB, 11/19), FW 업로드 `usrApp.bin`(최대 1MB) | 16MB (구형 `MX25L1636E` 2MB 자동 대응) | 장비별 — 콘솔 `DIR` | 장비별 — 콘솔 `DIR` |
+| **SPI NOR** (HWV2 `MX25L12835F`) | RL-FlashFS(EFS) 전체: `settings.dat`, 알람·PQE 정의, PQ 주/일 보고서(`pq_q*`), 에너지 로그(15분·일·월), 트렌드, 파형 캡처, 이벤트 로그, `\system\snmp.d`(engineBoots), 웹 세션키·원격로그인 기록, 웹 사이드바 로고 `\system\logo.d`(최대 64KB, 11/19), FW 업로드 `usrApp.bin`(최대 1MB, 적용 후 앱이 삭제 12/02) | 16MB (구형 `MX25L1636E` 2MB 자동 대응) | 장비별 — 콘솔 `DIR` | 장비별 — 콘솔 `DIR` 끝줄 또는 **웹 Administration > System Status `NOR Free`**(12/02, 1시간 점검값) |
 | **FRAM** (I2C `FM24CL64`) | 에너지 누적 `ENERGY_NVRAM` 교대 2슬롯: #1 0~1167, #2 4096~5263 (seq·쓰기 후 검증). 512(옛 2번째 위치)는 업데이트 첫 부팅 이전만 읽음 | 8KB | 2,336B | 5,856B |
 
 - FRAM 의 수요(`storeDemandNVR` 2048~)·에너지 로그(`storeEnergyLogNVR` 1024~)는 **호출처 없음**(수요·에너지 로그는 NOR 파일로 저장). 다시 쓰면 에너지 #1(0~1167)·#2(4096~)와 겹치므로 위치 재배치가 먼저다.
-- 내부 플래시 여유 추이: 11/16 57.9KB(gzip 적용 직후) → 11/18 45.1KB → 11/19 39.2KB(Feeder·로그 조회 API·로고 업로드·SV900 화면) → 11/20 34.6KB(설정·관리·PQ 화면 SV900, Report 주 선택)
+- 내부 플래시 여유 추이: 11/16 57.9KB(gzip 적용 직후) → 11/18 45.1KB → 11/19 39.2KB(Feeder·로그 조회 API·로고 업로드·SV900 화면) → 11/20 34.6KB(설정·관리·PQ 화면 SV900, Report 주 선택) → 12/02 30.2KB(NOR 유지관리·웹 NOR 타일)
+
+### 3.3 NOR 파일시스템 유지관리 (26/12/02, [FS.c](src/FS.c) "NOR 파일시스템 유지관리")
+- **배경(12/02 실기)**: 16MB NOR 에 파일 1.9MB 뿐인데 `0 bytes free` → egy15·수요·PQ 주간 파일 생성 실패·유실. RL-FlashFS EFS 는 64KB 블록 안 데이터가 모두 지워져야 회수하는데, 자주 다시 쓰는 작은 파일과 10분마다 덧붙이는 `pq_ql` 이 같은 블록에 섞여 어느 블록도 회수되지 않았다(GEMS3520 11/30 과 같은 원인)
+- **안전한 다시 쓰기**: `fsSafeOpen`/`fsSafeClose` — 임시 파일(`이름_t`)에 다 쓴 뒤에만 옛 파일 삭제·이름 변경(공간 없으면 옛 파일 유지, `[FS] write FAIL … (old file kept)`). 끊긴 경우 `fsSafeOpenRead` 가 다음 읽기 때 복구(`[FS] recovered`). 대상: 에너지(15분·일)·수요·Max/Min·알람 상태·알람/이벤트 FIFO·이벤트 목록 정리·설정·알람/PQE 정의·SNMP engineBoots·**PQ 주간(qw)**. **새 파일을 "wb" 로 다시 쓰는 코드를 추가할 때는 이 함수를 쓴다**
+- **감시·조각 모음**: FS_task 가 1시간마다 `ffree` → 4MB 미만이면 현지 03시대 하루 1회 `fdefrag`, 1MB 미만이면 즉시(6시간 간격). 콘솔 `DEFRAG` = 즉시 실행(`[FS] defrag ok rc=0 …ms, free A -> B KB`). 실행 중 FS_task 를 LLOW 로 내리고 FS·Shell·IOM 감시를 잠시 끔. FTP·FW 업로드·로고 파일이 열려 있으면 보류(`postponed`) — FTP 열기·닫기·삭제·이름 변경도 `fsFileLock` 안에서
+- **실측(12/02 .125, 포맷 직후)**: DEFRAG 0.7초(파일 23KB)·2.6초(300KB 추가), FTP 업로드 중 `postponed` 확인. 조각화가 쌓인 뒤 소요 시간·조각 모음 중 정전은 미확인
+- **원격 확인**: 웹 Administration > System Status `NOR Free`·`NOR Checked`·`Last Defrag`·`Defrag Result`(`/api/fsinfo`, 웹은 FS 접근 없음)
 
 ---
 
@@ -132,6 +158,7 @@ CycloneTCP(웹·Modbus TCP·FTP·mDNS·SNMP·MQTT) + RTX, 내장웹(web.c) + 외
 - **NOR 파일 작업은 FS_task 에서만**. REALTIME·HIGH 태스크는 스냅샷·플래그만 세우고 FS_task 가 기록한다(Meter0 에서 `ffind` 로 25초 정지했던 사례, 11/05 이관)
 - NOR EFS `ffind` 는 1회 수 초 → 반복 루프마다 `FS_FIND_YIELD()`(감시 카운트 + 1 tick 양보), 존재 확인은 `fopen("rb")`, 용량 정리는 하루 1회(11/20 트렌드 저장으로 무한 리부팅 사례)
 - 부하 확인: 콘솔 `CPU`(부하율 + 태스크별 호출 누적), 기아 확인: `[LOWLAG]` 로그
+- NOR 조각 모음(`fdefrag`, 한 번의 긴 호출) 동안 FS_task 는 LLOW 로 내려가고 FS·Shell·IOM 감시를 잠시 끈다 — 그동안 콘솔 응답 없음(§3.3)
 
 ---
 
@@ -141,6 +168,11 @@ CycloneTCP(웹·Modbus TCP·FTP·mDNS·SNMP·MQTT) + RTX, 내장웹(web.c) + 외
 | **내장웹** | Administration > Firmware Update → `.bin` 선택 → Upload → Apply & Reboot (admin) |
 | **confWebApp** | Maintenance > Firmware Update (SV300 전용) — 같은 동작 |
 | 수동 | FTP(`ftpuser` / `7300`) 로 `usrApp.bin` 업로드 → Modbus holding **7798 = 0x1234**(reboot) |
+| 부트로더 셸 | 앱 없음·업데이트 이미지 없음이면 부트로더 셸 — **DHCP(실패 시 link-local)·`sv300-<SN>.local`**, FTP 계정 **`admin` / `ntek`** 로 `usrApp.bin` 업로드 후 리셋 |
+
+- 부트로더(`SV300_boot`)는 부팅마다 NOR `usrApp.bin` 을 읽어 서명(APP_SIGN)만 확인하고 내부 플래시와 다르면 굽는다(전체 CRC 없음). **앱이 부팅하면 `usrApp.bin` 을 지운다**(12/02, `[FW] usrApp.bin deleted`) — 남아 있으면 NOR 손상 시 깨진 이미지를 굽고, ULINK 로 올린 앱을 옛 버전으로 되돌린다
+- 업데이트 직후 웹 Firmware Update 상태는 "파일 없음" — 결과는 FW 빌드일로 확인
+- 디버그 타깃(`SV300.uvproj`)은 0x1A000000 부터 512KB 를 써서 부트로더를 덮는다 → 필드 구성으로 되돌릴 때 부트로더 hex(Erase Full Chip) + `usrApp.bin`
 
 - 업로드 이미지는 크기(1KB~1MB)와 서명(offset 28 = `0x5A5A5A5A`)을 검사한다. 리부팅 후 부트로더가 내부 flash 에 굽는다
 - 굽는 동안 전원을 끄지 않는다
@@ -200,6 +232,7 @@ CycloneTCP(웹·Modbus TCP·FTP·mDNS·SNMP·MQTT) + RTX, 내장웹(web.c) + 외
 | `TRVTRG` · `TRCTRG` | 파형 캡처 수동 트리거(전압 / 전류) |
 | `DEBUG <n>` · `FDON` / `FDOFF` | 디버그 출력 레벨 / 게이트웨이 디버그 출력 켬·끔 |
 | `DIR` · `TYPE` · `DEL` · `REN` · `COPY` · `FORMAT` | 파일시스템 (`DIR` 끝줄 = NOR 남은 용량, §3.2) |
+| `DEFRAG` | NOR 조각 모음 즉시 실행 — FS_task 가 실행, 소요 시간·남은 공간 전후 출력, 파일 열려 있으면 `postponed` (12/02, §3.3) |
 | `VG` · `IG` · `PH` · `WG` · `CLRVG` · `CLRIG` · `CLRPH` · `CLRWG` · `DCOS` · `CLROS` | 콘솔 교정·초기화(아래 §7 웹 교정 권장) |
 
 - 종전 `WVF`(파형 스파이크 추적)는 제거됨. `BL+`/`BL-`(LCD 백라이트)는 SV300 LCD 없음 — 동작 안 함

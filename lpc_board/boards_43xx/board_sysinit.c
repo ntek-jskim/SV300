@@ -41,14 +41,17 @@
  *        줄인다. EMC_CLK(CLK0) 자체는 셋업/홀드 마진 보존을 위해 고속 slew 유지.
  *        방사·SDRAM 동작 이상 시 SCU_MODE_HIGHSPEEDSLEW_EN 로 되돌려 재시험.
  *
- * [EMC_DISABLE_UNUSED_CLK] CLK1~3 은 미연결(SDRAM 은 CLK0/DYCS0 1개만 사용).
- *        1 이면 CLK1~3 출력 드라이버를 끄고(입력 모드) 토글을 없애 방사원 제거.
+ * [EMC_DISABLE_UNUSED_CLK] SDRAM 은 CLK0/DYCS0 1개만 사용(CLK1~3 기판 미연결).
+ *        1 이면 NXP 권장 구성(B): CLK0·CLK2 = FUNC5(EMC_CLK01/23) 유지(CLK2 는
+ *        D16~D31 읽기 기준이라 끄면 안 됨), CLK1·CLK3 = FUNC1(CLKOUT, BASE_OUT
+ *        전원 꺼짐 → 정지) 로 돌려 토글 제거. 0 이면 원본 구성(A) CLK0~3 FUNC0.
+ *        상세는 아래 pinclockmuxing[] 주석.
  * ------------------------------------------------------------------------- */
 #ifndef EMC_IO_SLEW
 #define EMC_IO_SLEW              0                            /* 0=저속(EMI↓), SCU_MODE_HIGHSPEEDSLEW_EN=고속(원복) */
 #endif
 #ifndef EMC_DISABLE_UNUSED_CLK
-#define EMC_DISABLE_UNUSED_CLK   1                            /* 1=미연결 CLK1~3 비활성 */
+#define EMC_DISABLE_UNUSED_CLK   1                            /* 1=구성(B) CLK1·3 토글 제거, 0=구성(A) 원복 */
 #endif
 
 /*****************************************************************************

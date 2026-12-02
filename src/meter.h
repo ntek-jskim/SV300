@@ -12,6 +12,7 @@
 #include "board.h"
 #include "time.h"
 #include <stddef.h>
+#include <stdio.h>		/* FILE — fsSafeOpen 등(26/12/02) */
 
 // Qual Test 
 #undef	_QUAL_TEST
@@ -2403,6 +2404,28 @@ extern void fsFileLockInit(void);
 extern void fsFileLock(void);
 extern void fsFileUnlock(void);
 extern void fsPathFromFind(char *path, const char *dir, const char *name);
+
+/* [26/12/02] NOR EFS 조각화 대책(FS.c) — 상세는 FS.c "NOR 파일시스템 유지관리" 주석.
+ *  안전한 다시 쓰기: fopen(path,"wb") 대신 fsSafeOpen(path) → fwrite → fsSafeClose(path, fp, ok).
+ *  임시 파일(path+"_t")에 다 쓴 뒤에만 옛 파일을 지우므로 공간이 없어도 옛 파일이 남는다.
+ *  읽기: fopen(path,"rb") 대신 fsSafeOpenRead(path) — 이름 바꾸기 중 끊긴 임시 파일을 먼저 복구.
+ *  모두 호출자가 fsFileLock 을 잡은 상태(또는 부팅 초기 단일 태스크)에서 부른다. */
+extern FILE *fsSafeOpen(const char *path);
+extern int   fsSafeClose(const char *path, FILE *fp, int ok);
+extern FILE *fsSafeOpenRead(const char *path);
+extern void  fsOpenHold(int delta);		/* 오래 열어 두는 핸들(FTP·FW 업로드·로고) 수 ±1 — 조각 모음 보류 판단 */
+extern void  fsMaintTick(void);			/* FS_task 루프: 남은 공간 감시 + 조각 모음 */
+
+/* 웹 System Status 표시용(web.c /api/fsinfo) — FS_task 가 점검할 때만 갱신, 시각은 sysTick1s(UTC) */
+typedef struct {
+	uint32_t freeKB, checkTs;				/* 마지막 남은 공간 점검(1시간 주기) */
+	uint32_t defragTs, defragMs;			/* 마지막 조각 모음 시각·소요(ms), defragTs=0 이면 없음 */
+	uint32_t defragKb0, defragKb1;			/* 조각 모음 전·후 남은 공간(KB) */
+	int32_t  defragRc;						/* fdefrag 반환값(0=성공) */
+	uint16_t defragCnt, postponed;			/* 부팅 후 조각 모음 횟수, 열린 파일로 보류한 횟수 */
+	uint8_t  valid;							/* 1 = 점검 1회 이상 */
+} FS_MAINT_INFO;
+extern void  fsMaintGetInfo(FS_MAINT_INFO *p);
 extern void fetchItic(int id, int cmd);
 extern void fetchItic2(int id, int cmd);
 extern int loadEventFifo(int id);

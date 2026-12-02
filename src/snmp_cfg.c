@@ -69,7 +69,7 @@ void snmpCfgLoad(void)
 	}
 
 	fsFileLock();
-	fp = fopen(SNMP_BOOTS_FILE, "rb");
+	fp = fsSafeOpenRead(SNMP_BOOTS_FILE);
 	if (fp != NULL) {
 		n = fread(&boots, 1, sizeof(boots), fp);
 		fclose(fp);
@@ -85,6 +85,7 @@ uint32_t snmpCfgNextBoots(void)
 {
 	SNMP_BOOTS boots;
 	FILE *fp;
+	int ok;
 
 	/* RFC 3414: snmpEngineBoots는 재기동마다 증가해야 한다(재생 공격 방지 시간창).
 	 * 부팅 초기(FS_task 기동 전)라 FS 큐 대신 직접 기록 */
@@ -94,13 +95,10 @@ uint32_t snmpCfgNextBoots(void)
 	boots.engineBoots = snmpCfgRun.engineBoots;
 
 	fsFileLock();
-	fp = fopen(SNMP_BOOTS_FILE, "wb");
-	if (fp != NULL) {
-		fwrite(&boots, sizeof(boots), 1, fp);
-		fclose(fp);
-	}
+	fp = fsSafeOpen(SNMP_BOOTS_FILE);		/* [26/12/02] 공간 없으면 옛 값 유지 */
+	ok = (fp != NULL && fsSafeClose(SNMP_BOOTS_FILE, fp, fwrite(&boots, sizeof(boots), 1, fp) == 1) == 0);
 	fsFileUnlock();
-	if (fp == NULL)
+	if (!ok)
 		printf("[SNMP] %s write failed (engineBoots=%u)\n", SNMP_BOOTS_FILE, (unsigned)boots.engineBoots);
 
 	return snmpCfgRun.engineBoots;

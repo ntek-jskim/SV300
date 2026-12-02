@@ -894,15 +894,22 @@ int fwCheckUsrApp(uint32_t *psize) {
 /* [FW UPDATE] 브라우저 업로드된 .bin을 usrApp.bin으로 스트리밍 저장(FS 로직 분리 — web.c는 FILE 미사용).
    web.c apiFwUpload가 httpReadStream 청크를 받아 fwWrite로 전달. fh=void*(내부 FILE*). */
 void *fwBeginWrite(void) {
-	return (void *)fopen("\\usrApp.bin", "wb");
+	FILE *fp;
+	fsFileLock();
+	fp = fopen("\\usrApp.bin", "wb");
+	if (fp != NULL) fsOpenHold(1);		/* [26/12/02] 업로드 중 조각 모음 보류 */
+	fsFileUnlock();
+	return (void *)fp;
 }
 int fwWrite(void *fh, const void *buf, int len) {
 	if (fh == NULL) return -1;
 	return (int)fwrite(buf, 1, (unsigned)len, (FILE *)fh);
 }
 void fwEndWrite(void *fh, int ok) {
-	if (fh) fclose((FILE *)fh);
+	fsFileLock();
+	if (fh) { fclose((FILE *)fh); fsOpenHold(-1); }
 	if (!ok) fdelete("\\usrApp.bin");	/* 실패/미완 업로드 → 부분파일 삭제(부트로더 오굽기 방지) */
+	fsFileUnlock();
 }
 
 /* [26/11/19] 웹 사이드바 로고(LOGO_FILE) — 8바이트 헤더(magic 'LOGO', ver) + 이미지.
@@ -917,6 +924,7 @@ void *logoOpenRead(uint32_t *pver) {
 		fclose(fp);
 		fp = NULL;
 	}
+	if (fp != NULL) fsOpenHold(1);		/* [26/12/02] 전송 중 조각 모음 보류 */
 	fsFileUnlock();
 	if (fp != NULL && pver) *pver = hdr[1];
 	return (void *)fp;
@@ -933,6 +941,7 @@ void logoClose(void *fh) {
 	if (fh == NULL) return;
 	fsFileLock();
 	fclose((FILE *)fh);
+	fsOpenHold(-1);
 	fsFileUnlock();
 }
 void *logoBeginWrite(uint32_t ver) {
@@ -947,6 +956,7 @@ void *logoBeginWrite(uint32_t ver) {
 		fdelete(LOGO_FILE);
 		fp = NULL;
 	}
+	if (fp != NULL) fsOpenHold(1);		/* [26/12/02] 업로드 중 조각 모음 보류 */
 	fsFileUnlock();
 	return (void *)fp;
 }
@@ -960,7 +970,7 @@ int logoWrite(void *fh, const void *buf, int len) {
 }
 void logoEndWrite(void *fh, int ok) {
 	fsFileLock();
-	if (fh) fclose((FILE *)fh);
+	if (fh) { fclose((FILE *)fh); fsOpenHold(-1); }
 	if (!ok) fdelete(LOGO_FILE);
 	fsFileUnlock();
 }
@@ -968,6 +978,234 @@ void logoDelete(void) {
 	fsFileLock();
 	fdelete(LOGO_FILE);
 	fsFileUnlock();
+}
+
+/*----------------------------------------------------------------------------
+ * [26/12/02] NOR 파일시스템 유지관리 — 조각화로 꽉 차는 문제 대책
+ *  실기(26/12/02): 16MB NOR 에 파일 합계 1.9MB 뿐인데 "0 bytes free" → egy15·수요·PQ 주간 파일 생성 실패·유실.
+ *  원인: RL-FlashFS EFS 는 64KB 블록 안의 데이터가 모두 지워져야 그 블록을 회수한다. 자주 다시 쓰는 작은 파일
+ *   (egy15·수요·알람 상태 등)과 10분마다 덧붙이는 PQ 파일(pq_ql)이 같은 블록에 섞여 어느 블록도 회수되지 않음.
+ *   공간이 없으면 fopen("wb") 가 옛 파일만 지우고 새 파일을 못 만들어 파일이 사라졌다.
+ *  대책
+ *   B. fsSafeOpen/fsSafeClose — 임시 파일(path+"_t")에 다 쓴 뒤에만 옛 파일을 지우고 이름을 바꾼다(공간 없으면 옛 파일 유지).
+ *      끊긴 경우: 임시 파일 쓰는 중 → 옛 파일 그대로, 옛 파일 삭제 후 이름 바꾸기 전 → fsSafeOpenRead 가 임시 파일을 복구.
+ *   D. FS_CHECK_PERIOD 마다 남은 공간 확인, 기준 미만이면 경고 출력.
+ *   A. 남은 공간 < FS_DEFRAG_FREE_KB 이면 현지 FS_DEFRAG_HOUR 시대에 하루 1회 fdefrag,
+ *      < FS_CRIT_FREE_KB 이면 시각과 무관하게 즉시(최소 간격 FS_DEFRAG_MIN_GAP). 콘솔 DEFRAG = 즉시 실행(시간 측정용).
+ *      조각 모음은 한 번의 긴 호출이라 그동안 FS_task 를 LLOW 로 내려 같은 LOW(IOM·웹·FTP)가 돌게 하고,
+ *      FS·Shell·IOM 감시를 잠시 끈다(소요 시간 미측정 — 감시 초과 리셋으로 조각 모음이 중간에 끊기지 않게).
+ *      FTP·FW 업로드·로고처럼 파일을 열어 둔 핸들이 있으면(fsOpenHold) 보류한다.
+ *---------------------------------------------------------------------------*/
+#define FS_TMP_SUFFIX		"_t"				/* 임시 파일 = 원래 이름 + "_t" ('_' 는 NOR 파일명에 이미 쓰는 문자) */
+#define FS_CHECK_PERIOD		3600UL				/* 남은 공간 확인 주기(초) */
+#define FS_DEFRAG_FREE_KB	4096UL				/* 4MB(16MB 의 25%) 미만 → 새벽 조각 모음 */
+#define FS_CRIT_FREE_KB		1024UL				/* 1MB 미만 → 즉시 조각 모음 */
+#define FS_DEFRAG_HOUR		3					/* 현지 03시대 */
+#define FS_DEFRAG_MIN_GAP	(6UL * 3600UL)		/* 즉시 조각 모음 최소 간격(초) */
+
+#ifdef USE_CMSIS_RTOS2
+#define FS_DEL(p)	fdelete((p), NULL)
+#else
+#define FS_DEL(p)	fdelete(p)
+#endif
+
+static volatile int s_fsOpenHold;		/* 오래 열어 둔 핸들 수 */
+static volatile uint8_t s_defragReq;	/* 콘솔 DEFRAG 요청 */
+static uint32_t s_fsLastCheck;			/* 마지막 공간 확인(sysTick1s) */
+static uint32_t s_lastDefrag;			/* 마지막 조각 모음(sysTick1s), 0 = 없음 */
+static int s_defragMday = -1;			/* 새벽 조각 모음을 한 날(tm_mday) */
+static FS_MAINT_INFO s_fsInfo;			/* 웹 표시용 마지막 점검·조각 모음 결과(웹은 FS 에 접근하지 않고 이 값만 읽음) */
+
+void fsMaintGetInfo(FS_MAINT_INFO *p)
+{
+	__disable_irq();
+	*p = s_fsInfo;
+	__enable_irq();
+}
+
+static int fsTmpPath(char *dst, size_t n, const char *path)
+{
+	size_t l = strlen(path);
+	if (l + sizeof(FS_TMP_SUFFIX) > n)
+		return -1;
+	memcpy(dst, path, l);
+	memcpy(dst + l, FS_TMP_SUFFIX, sizeof(FS_TMP_SUFFIX));
+	return 0;
+}
+
+/* frename 의 새 이름은 경로 없이 이름만 — NOR(플랫)은 path 전체, FAT 는 마지막 '\' 뒤 */
+static const char *fsBaseName(const char *path)
+{
+	const char *p = strrchr(path, '\\');
+	return (p != NULL) ? p + 1 : path;
+}
+
+FILE *fsSafeOpen(const char *path)
+{
+	char tmp[80];
+	if (fsTmpPath(tmp, sizeof(tmp), path) < 0)
+		return NULL;
+	FS_DEL(tmp);		/* 지난번에 끊긴 임시 파일 */
+	return fopen(tmp, "wb");
+}
+
+/* ok = 호출자의 fwrite 가 모두 성공했는지. 반환 0 = 교체 완료, -1 = 실패(옛 파일 유지 또는 임시 파일 남음) */
+int fsSafeClose(const char *path, FILE *fp, int ok)
+{
+	char tmp[80];
+
+	if (fp == NULL)
+		return -1;
+	if (fclose(fp) != 0)
+		ok = 0;
+	if (fsTmpPath(tmp, sizeof(tmp), path) < 0)
+		return -1;
+	if (!ok) {
+		FS_DEL(tmp);
+		printf("[FS] write FAIL %s (old file kept)\n", path);
+		return -1;
+	}
+	FS_DEL(path);
+	if (frename(tmp, fsBaseName(path)) != 0) {
+		printf("[FS] rename FAIL %s -> %s (recovered on next load)\n", tmp, path);
+		return -1;
+	}
+	return 0;
+}
+
+/* 원본이 없고 임시 파일만 있으면(옛 파일 삭제 후 이름 바꾸기 전에 끊김) 임시 파일을 원본으로 되살린 뒤 연다 */
+FILE *fsSafeOpenRead(const char *path)
+{
+	char tmp[80];
+	FILE *fp = fopen(path, "rb");
+
+	if (fp != NULL || fsTmpPath(tmp, sizeof(tmp), path) < 0)
+		return fp;
+	fp = fopen(tmp, "rb");
+	if (fp == NULL)
+		return NULL;
+	fclose(fp);
+	if (frename(tmp, fsBaseName(path)) != 0)
+		return NULL;
+	printf("[FS] recovered %s from %s\n", path, tmp);
+	return fopen(path, "rb");
+}
+
+void fsOpenHold(int delta)
+{
+	__disable_irq();
+	s_fsOpenHold += delta;
+	if (s_fsOpenHold < 0)
+		s_fsOpenHold = 0;
+	__enable_irq();
+}
+
+static uint32_t fsFreeKB(void)
+{
+	return (uint32_t)(ffree("") >> 10);
+}
+
+/* 감시 잠시 끄기/되돌리기 — 되돌릴 때 카운트를 채워 바로 감시 초과로 잡히지 않게 */
+static void fsWdtPause(const int *ids, int n, uint8_t *saved)
+{
+	int i;
+	for (i = 0; i < n; i++) {
+		saved[i] = pcntl->wdtTbl[ids[i]].enable;
+		pcntl->wdtTbl[ids[i]].enable = 0;
+	}
+}
+
+static void fsWdtResume(const int *ids, int n, const uint8_t *saved)
+{
+	int i;
+	for (i = 0; i < n; i++) {
+		pcntl->wdtTbl[ids[i]].count = 1;
+		pcntl->wdtTbl[ids[i]].errCnt = 0;
+		pcntl->wdtTbl[ids[i]].enable = saved[i];
+	}
+}
+
+/* 반환 1 = 실행함, 0 = 열린 파일 때문에 보류 */
+static int fsDefragRun(const char *why)
+{
+	static const int ids[] = { Tid_Fs, Tid_Shell, Tid_Iom };
+	uint8_t saved[3];
+	uint32_t kb0, kb1;
+	uint64_t t0;
+	int rc;
+
+	fsFileLock();
+	if (s_fsOpenHold > 0) {
+		fsFileUnlock();
+		s_fsInfo.postponed++;
+		printf("[FS] defrag postponed (%s): %d file(s) open (FTP/upload/logo)\n", why, s_fsOpenHold);
+		return 0;
+	}
+	kb0 = fsFreeKB();
+	printf("[FS] defrag start (%s), free %uKB — FS/console paused until done\n", why, (unsigned)kb0);
+	fsWdtPause(ids, 3, saved);
+	os_tsk_prio_self(OS_TASK_PRIORITY_LLOW);	/* 같은 LOW(IOM·웹·FTP)가 돌 수 있게 */
+	t0 = sysTick64;
+	rc = fdefrag("");
+	os_tsk_prio_self(OS_TASK_PRIORITY_LOW);		/* FS_task 원래 우선순위(app_main.c) */
+	fsWdtResume(ids, 3, saved);
+	kb1 = fsFreeKB();
+	fsFileUnlock();
+	s_lastDefrag = sysTick1s;
+	s_fsInfo.defragTs  = sysTick1s;
+	s_fsInfo.defragRc  = rc;
+	s_fsInfo.defragMs  = (uint32_t)(sysTick64 - t0);
+	s_fsInfo.defragKb0 = kb0;
+	s_fsInfo.defragKb1 = kb1;
+	s_fsInfo.defragCnt++;
+	s_fsInfo.freeKB    = kb1;
+	s_fsInfo.checkTs   = sysTick1s;
+	printf("[FS] defrag %s rc=%d %ums, free %uKB -> %uKB\n",
+	       (rc == 0) ? "ok" : "FAIL", rc, (unsigned)(sysTick64 - t0), (unsigned)kb0, (unsigned)kb1);
+	return 1;
+}
+
+/* FS_task 루프(100ms)에서 호출 */
+void fsMaintTick(void)
+{
+	uint32_t now = sysTick1s, kb;
+
+	if (s_defragReq) {
+		s_defragReq = 0;
+		fsDefragRun("console");
+		return;
+	}
+	if (s_fsLastCheck != 0 && (now - s_fsLastCheck) < FS_CHECK_PERIOD)
+		return;
+	s_fsLastCheck = now;
+
+	fsFileLock();
+	kb = fsFreeKB();
+	fsFileUnlock();
+	s_fsInfo.freeKB  = kb;
+	s_fsInfo.checkTs = now;
+	s_fsInfo.valid   = 1;
+	if (kb >= FS_DEFRAG_FREE_KB)
+		return;
+
+	if (kb < FS_CRIT_FREE_KB) {
+		printf("[FS] ★free %uKB < %uKB\n", (unsigned)kb, (unsigned)FS_CRIT_FREE_KB);
+		if (s_lastDefrag == 0 || (now - s_lastDefrag) >= FS_DEFRAG_MIN_GAP)
+			fsDefragRun("critical");
+		return;
+	}
+	printf("[FS] free %uKB < %uKB — defrag at %02d:xx\n", (unsigned)kb, (unsigned)FS_DEFRAG_FREE_KB, FS_DEFRAG_HOUR);
+	if (pcntl->tod.tm_hour == FS_DEFRAG_HOUR && pcntl->tod.tm_mday != s_defragMday) {
+		if (fsDefragRun("daily"))
+			s_defragMday = pcntl->tod.tm_mday;
+	}
+}
+
+/* 콘솔 DEFRAG — FS_task 가 다음 루프에서 실행(파일 잠금·감시 처리를 한곳에서) */
+static void cmd_defrag(char *par) {
+	(void)par;
+	s_defragReq = 1;
+	printf("defrag requested — runs in FS_task, watch for \"[FS] defrag\" lines\n");
 }
 
 static void cmd_reboot(char *par) {
@@ -1201,6 +1439,7 @@ static const SCMD cmd[] = {
   "COPY",   cmd_copy,
   "DEL",    cmd_delete,
   "DIR",    cmd_dir,
+  "DEFRAG", cmd_defrag,		/* [26/12/02] NOR 조각 모음 즉시 실행(소요 시간·회수 공간 출력) */
   "FORMAT", cmd_format,
   "HELP",   cmd_help,
   "FILL",   cmd_fill,
@@ -1271,6 +1510,14 @@ void init_directory() {
 		printf("{{FS not mounted - skip directory init}}\n");
 		return;
 	}
+
+	/* [26/12/02] 펌웨어 업데이트 파일 정리 — 부트로더(SV300_boot boot.c)는 부팅마다 S0:usrApp.bin 을 읽어
+	 *  서명(APP_SIGN)만 보고 내부 플래시와 다르면 다시 굽는다(전체 CRC 없음). 파일이 남아 있으면
+	 *  ① 나중에 NOR 에서 내용이 깨질 때 깨진 이미지를 굽고 ② ULINK 로 올린 앱을 옛 버전으로 되돌린다.
+	 *  앱이 여기까지 왔다 = 부트로더가 굽기·확인(Compare OK / write & verify OK)을 마쳤다 → 지워도 잃는 것 없음.
+	 *  (GEMS3520 todo 2.1 과 같은 대응) */
+	if (fdelete("\\usrApp.bin") == 0)
+		printf("[FW] usrApp.bin deleted (already applied by bootloader)\n");
 
 	sprintf(path, "init.ini");
 	fp = fopen(path, "rb");

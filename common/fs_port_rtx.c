@@ -44,6 +44,13 @@
  *  서로 덮어써 항목 누락·중복(confWebApp PQ 탭 전환 시 qw 파일 1개만 보임, 재현 확인). 또 fsCloseDir 가 이 static 을
  *  osFreeMem(=free) 해 힙 손상 위험. → fsOpenDir 마다 osAllocMem, fsCloseDir 에서 해제 */
 
+/* [26/12/02] NOR 조각 모음(src/FS.c fsDefragRun) 과의 충돌 방지 — 조각 모음은 fsFileLock 을 잡고,
+ *  FTP 가 열어 둔 파일이 하나라도 있으면(fsOpenHold) 보류한다. 그래서 열기·닫기·삭제·이름 바꾸기를 같은 잠금 안에서 한다
+ *  (전송 중 fread/fwrite 는 열린 수로 보호 — 잠그지 않음). meter.h 를 포함하지 않으려고 여기서 선언 */
+extern void fsFileLock(void);
+extern void fsFileUnlock(void);
+extern void fsOpenHold(int delta);
+
 
 /**
  * @brief File system initialization
@@ -229,7 +236,9 @@ error_t fsRenameFile(const char_t *oldPath, const char_t *newPath)
       return ERROR_INVALID_PARAMETER;
 
    //Rename the specified file
+   fsFileLock();
    status = frename(oldPath, newPath);
+   fsFileUnlock();
 
    //On success, fsOK is returned
    if(status == 0)
@@ -271,7 +280,9 @@ error_t fsDeleteFile(const char_t *path)
       return ERROR_INVALID_PARAMETER;
 
    //Delete the specified file
+   fsFileLock();
    status = fdelete(path);
+   fsFileUnlock();
 
    //On success, fsOK is returned
    if(status == 0)
@@ -326,7 +337,11 @@ FsFile *fsOpenFile(const char_t *path, uint_t mode)
    }
 
    //Open the specified file
+   fsFileLock();
    fp = fopen(path, s);
+   if (fp != NULL)
+      fsOpenHold(1);
+   fsFileUnlock();
 
    //Return a handle to the file
    return fp;
@@ -480,7 +495,10 @@ void fsCloseFile(FsFile *file)
    if(file != NULL)
    {
       //Close the specified file
+      fsFileLock();
       fclose(file);
+      fsOpenHold(-1);
+      fsFileUnlock();
    }
 }
 

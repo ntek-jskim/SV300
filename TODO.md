@@ -2,7 +2,7 @@
 
 > 운영 규칙: 끝낸 항목은 이 목록에서 **삭제**하고, 결과는 [WORKLOG.md](WORKLOG.md)·[FWUPDATE](FWUPDATE) 에 남긴다.
 > 출처: 2026-10-16 위상교정 조사, 08/28 차주 계획, FWUPDATE 의 "실기 검증 필요/예정/보류" 표기, [snmp.md](snmp.md) §8.
-> 기준 코드: main `ab9b36a`(26/11/20 마감). 26/11/23 실기 A단계 합격(UTC 시계·정적파일 404·PQ Report UI·Modbus RX·COMM LED(Modbus/SNMP)·SNMPv3 SHA-256·AutoIP) → 해당 항목 삭제. confWebApp 할 일은 [../confWebApp/TODO.md](../confWebApp/TODO.md)
+> 기준 코드: main 26/12/02 마감(EMC 방사 저감·NOR 유지관리). 26/11/23 실기 A단계 합격(UTC 시계·정적파일 404·PQ Report UI·Modbus RX·COMM LED(Modbus/SNMP)·SNMPv3 SHA-256·AutoIP) → 해당 항목 삭제. confWebApp 할 일은 [../confWebApp/TODO.md](../confWebApp/TODO.md)
 >
 > 항목 형식: **상태**(지금 어디까지 됐나) · **현상**(겉으로 보이는 증상) · **문제**(원인) · **해결**(고칠 방법) · **시험 방법**(고친 뒤 확인 절차)
 >
@@ -51,10 +51,26 @@
 - [ ] 3P4W 정상 입력, **Max/Min 초기화 = Daily**, 콘솔 로그 켠 채
 - [ ] 다음 날: `program FAIL` 뒤 모두 `verified ok`/`retry ok` (4.1) · 00:03 `FSLAG energy` 수 초 이하 (4.2) · 자정에 Max/Min 초기화 · `store Energy @0/@4096` 교대·재부팅 후 유지 (3.14-3) · 리셋·`ZX timeout` 0
 
-### 6순위 — SV400 실기 (빌드 26/11/23 0E/2W·플래시 남음 29.7KB 확인)
+### ★ NOR 유지관리 (26/12/02 반영, 상세 [README §3.3](README.md)) — 사무실 장비 .125 1차 합격
+- [x] 패치 → `usrApp.bin` 자동 삭제 → 다음 부팅 `no update image` / 안전한 다시 쓰기(`_t` 잔여 없음) / `DEFRAG` rc=0 / FTP 업로드 중 `postponed` / 웹 NOR 타일 (12/02)
+- [ ] **10.10.1.66 업데이트(이번 주)** — 12/02 FTP 목록상 아직 여유(파일 2.2MB, 핵심 파일 모두 있음), 1~2주 안에 꽉 찰 수 있음. 꽉 차면 업로드 불가 → 현장 포맷 필요. 업데이트 후 웹 `NOR Free`·빌드일 확인
+- [ ] .125 며칠 운전: 웹 `NOR Free` 감소 추이(조각화 속도 → 4MB/03시 기준 조정), 조각화가 쌓인 뒤 `DEFRAG` 소요 시간
+- [ ] **DEFRAG 중 전원 차단** → 부트로더·앱 정상 부팅 (부트로더가 부팅마다 NOR 를 읽음 — GEMS3520 구형 부트로더가 지우다 끊긴 NOR 에서 멈춘 사례)
+- [ ] `[FSLAG] pq` 가 주 후반으로 갈수록 늘어나는지(덧붙이기 할당 기록 누적 — GEMS3520 은 4일치에 열기 5.9초)
+- [ ] 결정: `pq_ql` 주 종료 시 한 번에 다시 써 압축할지(GEMS3520 lp_log_compact 방식) / 수요 등 자주 다시 쓰는 작은 파일을 FRAM(여유 약 5.8KB)으로 옮길지 / 공간 0 상태에서 `fdefrag` 실패 시 대안(포맷+복원)
+
+### 6순위 — SV400 실기 (12/02 빌드 0E/2W·플래시 남음 26.3KB)
 - [ ] UTC 시계·재부팅 유지, Max/Min 자동 초기화, 내장웹 SV900 화면
 - [ ] 정적파일 404 (로그인 없이 `/system/websec.d`), Modbus RX·SNMPv3 SHA-256
 - [ ] ★COMM LED 가 계속 켜져 있었음(26/11/23 관찰, 당시 Modbus 요청 유무 불명) → Modbus 요청 중 토글 여부 확인
+- [ ] EMC 방사 저감(26/12/02 이식) — 회로도 SDRAM 동일 확인 후 아래 EMC 항목과 같은 시험
+- [ ] NOR 유지관리(12/02 이식) — 위 SV300 1차 합격 항목과 같은 시험
+
+### EMC 방사 저감 (board_sysinit.c `fb7a443`) — 상세 [README §2.3](README.md)
+- [x] `SV300_3CH_app_16M` 0E 빌드, .125 부팅·계측·웹 정상 (12/02)
+- [ ] SDRAM 32비트 R/W 패턴 시험 — 상위 16비트(D16~D31) 오류 없음 (CLK2 = D16~D31 읽기 기준)
+- [ ] 24시간 운전 리셋·HardFault 없음 (F단계와 함께)
+- [ ] 방사 재측정 102MHz·고조파 — 이상 시 `EMC_IO_SLEW` / `EMC_DISABLE_UNUSED_CLK` 하나씩 원복해 분리
 
 ### 장비·환경이 있을 때
 - [ ] EN50160 리포트 상별(L2·L3) 값 — 상마다 다른 전압을 낼 수 있는 전원 필요

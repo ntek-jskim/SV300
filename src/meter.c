@@ -16,8 +16,8 @@
 
 #define	FW_VER	0005
 #define	FW_BUILD_YEAR 26
-#define	FW_BUILD_MON  11
-#define	FW_BUILD_DAY  20
+#define	FW_BUILD_MON  12
+#define	FW_BUILD_DAY  02
 
 #define	SQRT_2	 1.414213562 
 
@@ -446,14 +446,18 @@ int storePqeDef(void) {
 	int id, blk = (int)((char *)&meter[0].almSet - (char *)&meter[0].pqevt);
 	uint32_t magic = PQE_DEF_MAGIC;
 
+	int ok;
+
 	fsFileLock();
-	fp = fopen(PQE_DEF_FILE, "wb");
+	fp = fsSafeOpen(PQE_DEF_FILE);		/* [26/12/02] 공간 없으면 옛 파일 유지 */
 	if (fp == NULL) { fsFileUnlock(); return -1; }
-	fwrite(&magic, sizeof(magic), 1, fp);
+	ok = (fwrite(&magic, sizeof(magic), 1, fp) == 1);
 	for (id = 0; id < METER_CH_COUNT; id++)
-		fwrite(&meter[id].pqevt, blk, 1, fp);
-	fclose(fp);
+		ok &= (fwrite(&meter[id].pqevt, blk, 1, fp) == 1);
+	ok = (fsSafeClose(PQE_DEF_FILE, fp, ok) == 0);
 	fsFileUnlock();
+	if (!ok)
+		return -1;
 	printf("[[Store PqeDef(%s), blk=%d]]\n", PQE_DEF_FILE, blk);
 	return 0;
 }
@@ -464,7 +468,7 @@ int loadPqeDef(void) {
 	int id, blk = (int)((char *)&meter[0].almSet - (char *)&meter[0].pqevt);
 	uint32_t magic = 0;
 
-	fp = fopen(PQE_DEF_FILE, "rb");
+	fp = fsSafeOpenRead(PQE_DEF_FILE);
 	if (fp == NULL)
 		return -1;
 	if (fread(&magic, sizeof(magic), 1, fp) != 1 || magic != PQE_DEF_MAGIC) {
@@ -1212,11 +1216,10 @@ static void recreate_settings_dat(const char *banner)
 		initExtSettings(id);
 	}
 	build_set_db();
-	fp = fopen(SETTING_FILE, "wb");
+	fp = fsSafeOpen(SETTING_FILE);		/* [26/12/02] 공간 없으면 옛 파일 유지 */
 	if (fp != NULL) {
-		fwrite(&db, 1, sizeof(db), fp);
-		fclose(fp);
-		if (banner != NULL)
+		int ok = (fwrite(&db, 1, sizeof(db), fp) == sizeof(db));
+		if (fsSafeClose(SETTING_FILE, fp, ok) == 0 && banner != NULL)
 			printf("%s\n", banner);
 	}
 }
@@ -1286,7 +1289,7 @@ int loadSettings(SETTINGS	*pdb)
 {
 	int ret=0, id;
 	FILE *fp;
-	fp = fopen(SETTING_FILE, "rb");
+	fp = fsSafeOpenRead(SETTING_FILE);
 	if (fp == NULL) {
 		printf("{{Can't load Settings}}\n");
 		recreate_settings_dat("[[Create Default Settings(" SETTING_FILE ")]]");
@@ -1353,14 +1356,14 @@ int saveSettings(SETTINGS	*pdb) {
 	int ret;
 
 	fsFileLock();
-	fp = fopen(SETTING_FILE, "wb");
+	fp = fsSafeOpen(SETTING_FILE);		/* [26/12/02] 공간 없으면 옛 설정 파일 유지 */
+	ret = -1;
 	if (fp != NULL) {
-		fwrite(pdb, 1, sizeof(SETTINGS), fp);
-		fclose(fp);
-		printf("[[Save Settings(%s)]]\n", SETTING_FILE);
-		ret = 0;
-	} else {
-		ret = -1;
+		int ok = (fwrite(pdb, 1, sizeof(SETTINGS), fp) == sizeof(SETTINGS));
+		if (fsSafeClose(SETTING_FILE, fp, ok) == 0) {
+			printf("[[Save Settings(%s)]]\n", SETTING_FILE);
+			ret = 0;
+		}
 	}
 	fsFileUnlock();
 	return ret;
@@ -3016,10 +3019,9 @@ static void trimFixedRecordFileFs(const char *path, uint32_t recSize, uint32_t k
 	}
 	fclose(ftrim);
 
-	ftrim = fopen(path, "wb");
-	if (ftrim != NULL) {
-		fwrite(buf, 1, keepBytes, ftrim);
-		fclose(ftrim);
+	ftrim = fsSafeOpen(path);		/* [26/12/02] 공간 없으면 옛 파일 유지 */
+	if (ftrim != NULL &&
+	    fsSafeClose(path, ftrim, fwrite(buf, 1, keepBytes, ftrim) == keepBytes) == 0) {
 		printf("trimFixedRecordFileFs: %s -> keep %u records\n", path, keepCount);
 	}
 	free(buf);
@@ -3105,21 +3107,21 @@ void FS_task(void *arg)
 
 				if (eid >= 0 && eid < METER_CH_COUNT) {
 					EVENT_FIFO *pEF = &meter[eid].eventFifo;
-					int en = pEF->count, ei;
+					int en = pEF->count, ei, ok;
 
 					if (en > N_EVENT_FIFO)
 						en = N_EVENT_FIFO;
-					fp = fopen(pmsg->fname, "wb");
+					fp = fsSafeOpen(pmsg->fname);	/* [26/12/02] 공간 없으면 옛 FIFO 파일 유지 */
 					if (fp != NULL) {
 						memset(&elog, 0, sizeof(elog));
 						elog.head.magic = 0x1234abcd;	/* == EVENT_FIFO_MAGIC(하단 정의) */
 						elog.head.fr    = pEF->fr;
 						elog.head.count = en;
 						elog.head.ts    = sysTick1s;
-						fwrite(&elog, sizeof(elog), 1, fp);
+						ok = (fwrite(&elog, sizeof(elog), 1, fp) == 1);
 						for (ei = 0; ei < en; ei++)
-							fwrite(&pEF->elog[ei], sizeof(EVENT_U), 1, fp);
-						fclose(fp);
+							ok &= (fwrite(&pEF->elog[ei], sizeof(EVENT_U), 1, fp) == 1);
+						fsSafeClose(pmsg->fname, fp, ok);
 					}
 				}
 			}
@@ -3236,6 +3238,9 @@ void FS_task(void *arg)
 		tl = sysTick64;
 		egyIoTick();
 		fsLagChk("energy", tl);
+
+		/* [26/12/02] NOR 남은 공간 감시(1시간) + 조각 모음(부족 시 새벽·위급 시 즉시·콘솔 DEFRAG) — FS.c */
+		fsMaintTick();
 	}
 
 	// wait forever
@@ -3627,13 +3632,13 @@ static void demandIoTick(void) {
 		if ((m & (1UL << id)) == 0) continue;
 		if (id == 0) sprintf(path, "%s", DEMAND_FILE);
 		else sprintf(path, "%s" DIRSEP "demand.d%d", SYS_DIR, id);
-		fp = fopen(path, "wb");
+		fp = fsSafeOpen(path);		/* [26/12/02] 공간 없으면 옛 파일 유지(종전: 삭제 후 생성 실패로 유실) */
 		if (fp == NULL) {
 			continue;
 		}
-		fwrite(&dmSnap[id], sizeof(DEMAND), 1, fp);
-		fwrite(&dlogSnap[id], sizeof(DEMAND_LOG), 1, fp);
-		fclose(fp);
+		fsSafeClose(path, fp,
+			fwrite(&dmSnap[id], sizeof(DEMAND), 1, fp) == 1 &&
+			fwrite(&dlogSnap[id], sizeof(DEMAND_LOG), 1, fp) == 1);
 	}
 	fsFileUnlock();
 }
@@ -3668,7 +3673,7 @@ void loadDemand() {
 
 		if (id == 0) sprintf(path, "%s", DEMAND_FILE);
 		else sprintf(path, "%s" DIRSEP "demand.d%d", SYS_DIR, id);
-		fp = fopen(path, "rb");
+		fp = fsSafeOpenRead(path);
 		if (fp != NULL) {
 			/* 두 블록 모두 정상 read + magic 일치해야 유효 (storeDemand는 파일 crc를
 			 *  갱신하지 않아 crc는 stale 가능 → 안정 센티넬 magic으로만 검증) */
@@ -3686,14 +3691,14 @@ void loadDemand() {
 		memset(&meter[id].dm, 0, sizeof(DEMAND));
 		memset(&meter[id].dlog, 0, sizeof(DEMAND_LOG));
 		meter[id].dm.magic = 0x1234;
-		fp = fopen(path, "wb");
+		fp = fsSafeOpen(path);
 		if (fp == NULL) {
 			continue;
 		}
-		fwrite(&meter[id].dm, sizeof(DEMAND), 1, fp);
-		fwrite(&meter[id].dlog, sizeof(DEMAND_LOG), 1, fp);
-		fclose(fp);
-		printf("[[Create/Reset Demand File(%s)]]\n", path);
+		if (fsSafeClose(path, fp,
+				fwrite(&meter[id].dm, sizeof(DEMAND), 1, fp) == 1 &&
+				fwrite(&meter[id].dlog, sizeof(DEMAND_LOG), 1, fp) == 1) == 0)
+			printf("[[Create/Reset Demand File(%s)]]\n", path);
 	}
 	fsFileUnlock();
 }
@@ -3950,7 +3955,7 @@ static int loadOrCreateFsBlob(const char *path, void *blob, size_t nbytes,
 	int ret;
 
 	fsFileLock();
-	fp = fopen(path, "rb");
+	fp = fsSafeOpenRead(path);
 	if (fp != NULL) {
 		if (fread(blob, nbytes, 1, fp) != 1)
 			memset(blob, 0, nbytes);
@@ -3964,18 +3969,25 @@ static int loadOrCreateFsBlob(const char *path, void *blob, size_t nbytes,
 	else
 		memset(blob, 0, nbytes);
 
-	fp = fopen(path, "wb");
-	if (fp == NULL) {
+	fp = fsSafeOpen(path);
+	if (fp == NULL || fsSafeClose(path, fp, fwrite(blob, nbytes, 1, fp) == 1) != 0) {
 		printf("{{Can't create File(%s)}}\n", path);
 		fsFileUnlock();
 		return -1;
 	}
-	fwrite(blob, nbytes, 1, fp);
-	fclose(fp);
 	printf("[[Create File(%s)]]\n", path);
 	ret = 0;
 	fsFileUnlock();
 	return ret;
+}
+
+/* [26/12/02] 블롭 하나를 통째로 다시 쓰기 — 임시 파일 경유(공간 없으면 옛 파일 유지). 호출자가 fsFileLock 보유 */
+static int storeFsBlobLocked(const char *path, const void *blob, size_t nbytes)
+{
+	FILE *fp = fsSafeOpen(path);
+	if (fp == NULL)
+		return -1;
+	return fsSafeClose(path, fp, fwrite(blob, nbytes, 1, fp) == 1);
 }
 
 static void getEnergyLogFileName(int id, int sel, char *path)
@@ -4081,14 +4093,8 @@ int loadEnergyFs(ENERGY_NVRAM *pEgyNvr) {
 
 
 void storeEnergyFs(ENERGY_NVRAM *pEgyNvr) {
-	FILE *fp;
-
 	fsFileLock();
-	fp = fopen(ENERGY_FILE, "wb");				
-	if (fp != NULL) {		
-		fwrite(pEgyNvr, sizeof(ENERGY_NVRAM), 1, fp);
-		fclose(fp);
-	}
+	storeFsBlobLocked(ENERGY_FILE, pEgyNvr, sizeof(ENERGY_NVRAM));
 	fsFileUnlock();
 }
 
@@ -4096,18 +4102,13 @@ void storeEnergyFs(ENERGY_NVRAM *pEgyNvr) {
 void storeEnergyLogFs(int id, int sel, ENERGY_LOG *pEgyLog)
 {
 	char path[64];
-	FILE *fp;
 
 	if (id < 0 || id >= METER_CH_COUNT || pEgyLog == NULL)
 		return;
 
 	getEnergyLogFileName(id, sel, path);
 	fsFileLock();
-	fp = fopen(path, "wb");
-	if (fp != NULL) {
-		fwrite(&pEgyLog[sel], sizeof(ENERGY_LOG), 1, fp);
-		fclose(fp);
-	}
+	storeFsBlobLocked(path, &pEgyLog[sel], sizeof(ENERGY_LOG));
 	fsFileUnlock();
 }
 
@@ -4128,15 +4129,10 @@ static void initEnergyLog15Blob(void *blob)
 static void writeEnergyLog15File(int id, int sel, const ENERGY_LOG15 *plog)
 {
 	char path[64];
-	FILE *fp;
 
 	getEnergyLog15FileName(id, sel, path);
 	fsFileLock();
-	fp = fopen(path, "wb");
-	if (fp != NULL) {
-		fwrite(plog, sizeof(ENERGY_LOG15), 1, fp);
-		fclose(fp);
-	}
+	storeFsBlobLocked(path, plog, sizeof(ENERGY_LOG15));
 	fsFileUnlock();
 }
 
@@ -4247,24 +4243,28 @@ int loadMaxMin() {
 	int id;
 
 	fsFileLock();
-	fp = fopen(MAXMIN_FILE, "rb");
-		
+	fp = fsSafeOpenRead(MAXMIN_FILE);
+
 	if (fp == NULL) {
+		int ok = 1;
+
 		fsFileUnlock();
 		for (id = 0; id < METER_CH_COUNT; id++)
 			memset(&meter[id].maxmin, 0, sizeof(MAXMIN));
 		fsFileLock();
-		fp = fopen(MAXMIN_FILE, "wb");
+		fp = fsSafeOpen(MAXMIN_FILE);
 		if (fp == NULL) {
 			fsFileUnlock();
 			return -1;
 		}
 		for (id = 0; id < METER_CH_COUNT; id++) {
 			pmm = &meter[id].maxmin;
-			fwrite(pmm, sizeof(MAXMIN), 1, fp);
+			ok &= (fwrite(pmm, sizeof(MAXMIN), 1, fp) == 1);
 		}
-		fclose(fp);
+		ok = (fsSafeClose(MAXMIN_FILE, fp, ok) == 0);
 		fsFileUnlock();
+		if (!ok)
+			return -1;
 		printf("[[Create MaxMin File(%s)]]\n", MAXMIN_FILE);
 		return 0;
 	}
@@ -4287,9 +4287,11 @@ int storeMaxMin() {
 	FILE *fp;
 	int id;
 
+	int ok = 1;
+
 	fsFileLock();
-	fp = fopen(MAXMIN_FILE, "wb");
-		
+	fp = fsSafeOpen(MAXMIN_FILE);		/* [26/12/02] 공간 없으면 옛 파일 유지 */
+
 	if (fp == NULL) {
 		fsFileUnlock();
 		return -1;
@@ -4297,11 +4299,11 @@ int storeMaxMin() {
 
 	for (id = 0; id < METER_CH_COUNT; id++) {
 		pmm = &meter[id].maxmin;
-		fwrite(pmm, sizeof(MAXMIN), 1, fp);	// 현재 max/min
+		ok &= (fwrite(pmm, sizeof(MAXMIN), 1, fp) == 1);	// 현재 max/min
 	}
-	fclose(fp);
+	ok = (fsSafeClose(MAXMIN_FILE, fp, ok) == 0);
 	fsFileUnlock();
-	return 0;	
+	return ok ? 0 : -1;
 }
 
 /* 나이 로테이션 기준시각의 유효범위 — 벗어나면 RTC 오독으로 보고 트림을 비활성한다.
@@ -5005,7 +5007,7 @@ int loadEventFifo(int id)
 	getEventFifoFileName(id, path);
 	fsFileLock();
 	memset(pEvtFifo, 0, sizeof(*pEvtFifo));
-	fp = fopen(path, "rb");
+	fp = fsSafeOpenRead(path);
 	if (fp != NULL) {
 		long fsize;
 

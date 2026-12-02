@@ -347,7 +347,7 @@ int loadAlarmStatus(int id) {
 	ALARM_STATUS *palm = &meter[id].alarm;
 	const char *path = getAlarmStatusFileName(id);
 
-	fp = fopen(path, "rb");
+	fp = fsSafeOpenRead(path);
 	if (fp != NULL) {
 		fread(palm, sizeof(ALARM_STATUS), 1, fp);
 		fclose(fp);
@@ -375,18 +375,17 @@ int storeAlarmStatus(int id) {
 	FILE *fp;
 	const char *path = getAlarmStatusFileName(id);
 	ALARM_STATUS *palm = &meter[id].alarm;
-
+	int ret;
 
 	fsFileLock();
-	fp = fopen(path, "wb");
+	fp = fsSafeOpen(path);		/* [26/12/02] 공간 없으면 옛 파일 유지 */
 	if (fp == NULL) {
 		fsFileUnlock();
 		return -1;
 	}
-	fwrite(palm, sizeof(ALARM_STATUS), 1, fp);
-	fclose(fp);
+	ret = fsSafeClose(path, fp, fwrite(palm, sizeof(ALARM_STATUS), 1, fp) == 1);
 	fsFileUnlock();
-	return 0;
+	return ret;
 }
 
 #define ALARM_DEF_MAGIC 0x414c4d44u	/* 'ALMD' */
@@ -396,18 +395,21 @@ int storeAlarmDef(void) {
 	FILE *fp;
 	int id;
 	uint32_t magic = ALARM_DEF_MAGIC;
+	int ok;
 
 	fsFileLock();
-	fp = fopen(ALARM_DEF_FILE, "wb");
+	fp = fsSafeOpen(ALARM_DEF_FILE);		/* [26/12/02] 공간 없으면 옛 파일 유지 */
 	if (fp == NULL) {
 		fsFileUnlock();
 		return -1;
 	}
-	fwrite(&magic, sizeof(magic), 1, fp);
+	ok = (fwrite(&magic, sizeof(magic), 1, fp) == 1);
 	for (id = 0; id < METER_CH_COUNT; id++)
-		fwrite(&meter[id].almSet, sizeof(ALARM_DEF), 1, fp);
-	fclose(fp);
+		ok &= (fwrite(&meter[id].almSet, sizeof(ALARM_DEF), 1, fp) == 1);
+	ok = (fsSafeClose(ALARM_DEF_FILE, fp, ok) == 0);
 	fsFileUnlock();
+	if (!ok)
+		return -1;
 	printf("[[Store AlarmDef(%s)]]\n", ALARM_DEF_FILE);
 	return 0;
 }
@@ -418,7 +420,7 @@ int loadAlarmDef(void) {
 	int id;
 	uint32_t magic = 0;
 
-	fp = fopen(ALARM_DEF_FILE, "rb");
+	fp = fsSafeOpenRead(ALARM_DEF_FILE);
 	if (fp == NULL)
 		return -1;
 	if (fread(&magic, sizeof(magic), 1, fp) != 1 || magic != ALARM_DEF_MAGIC) {
@@ -532,7 +534,7 @@ int loadAlarmLog(int id) {
 	getAlarmFifoFileName(id, path);
 	fsFileLock();
 	memset(pFifo, 0, sizeof(*pFifo));
-	fp = fopen(path, "rb");
+	fp = fsSafeOpenRead(path);
 	if (fp != NULL) {
 		long fsize;
 
@@ -695,7 +697,7 @@ static int alarmFifoFileAppend(int id, int cap, const ALARM_LOG *plog)
 	char fifoPath[64];
 	ALARM_U hdr;
 	const ALARM_FIFO *pFifo;
-	int i, n;
+	int i, n, ok;
 
 	(void)cap;
 	(void)plog;
@@ -709,7 +711,7 @@ static int alarmFifoFileAppend(int id, int cap, const ALARM_LOG *plog)
 		n = N_ALARM_FIFO;
 
 	getAlarmFifoFileName(id, fifoPath);
-	fp = fopen(fifoPath, "wb");
+	fp = fsSafeOpen(fifoPath);		/* [26/12/02] 공간 없으면 옛 FIFO 파일 유지 */
 	if (fp == NULL)
 		return -1;
 
@@ -718,11 +720,10 @@ static int alarmFifoFileAppend(int id, int cap, const ALARM_LOG *plog)
 	hdr.head.fr = pFifo->fr;
 	hdr.head.count = n;
 	hdr.head.ts = sysTick1s;
-	fwrite(&hdr, sizeof(hdr), 1, fp);
+	ok = (fwrite(&hdr, sizeof(hdr), 1, fp) == 1);
 	for (i = 0; i < n; i++)
-		fwrite(&pFifo->alog[i], sizeof(ALARM_LOG), 1, fp);
-	fclose(fp);
-	return 0;
+		ok &= (fwrite(&pFifo->alog[i], sizeof(ALARM_LOG), 1, fp) == 1);
+	return fsSafeClose(fifoPath, fp, ok);
 }
 
 int alarmFsDispatch(const FS_MSG *pmsg)
