@@ -1344,11 +1344,8 @@ uint_t ftpServerCheckUserCallback(FtpClientConnection *connection,
    TRACE_INFO("FTP server: User verification\r\n");
 
    //Manage authentication policy
-   if(!strcmp(user, "anonymous"))
-   {
-      return FTP_ACCESS_ALLOWED;
-   }
-   else if(!strcmp(user, "ftpuser"))
+   /* [26/12/02] anonymous 접속 차단 — 종전엔 비밀번호 없이 NOR 전체 읽기 + /temp 쓰기 가능했다 */
+   if(!strcmp(user, "ftpuser"))
    {
       return FTP_PASSWORD_REQUIRED;
    }
@@ -1402,21 +1399,7 @@ uint_t ftpServerGetFilePermCallback(FtpClientConnection *connection,
    TRACE_INFO("FTP server: Checking access rights for %s\r\n", path);
 
    //Manage access rights
-   if(!strcmp(user, "anonymous"))
-   {
-      //Check path name
-      if(pathMatch(path, "/temp/*"))
-      {
-         //Allow read/write access to temp directory
-         perm = FTP_FILE_PERM_LIST | FTP_FILE_PERM_READ | FTP_FILE_PERM_WRITE;
-      }
-      else
-      {
-         //Allow read access only to other directories
-         perm = FTP_FILE_PERM_LIST | FTP_FILE_PERM_READ;
-      }
-   }
-   else if(!strcmp(user, "ftpuser"))
+   if(!strcmp(user, "ftpuser"))
    {
       //Allow read/write access
       perm = FTP_FILE_PERM_LIST | FTP_FILE_PERM_READ | FTP_FILE_PERM_WRITE;

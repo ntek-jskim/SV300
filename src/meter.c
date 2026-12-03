@@ -432,6 +432,9 @@ static void initMeterPqeSettings(int id)
 	meter[id].pqevt[PQE_INTR].action = 0;
 	meter[id].pqevt[PQE_INTR].holdOffCyc = 500;
 
+	meter[id].rcrd[0].pre = DEF_PRE_CYC;	/* [26/12/03] 포맷 후 0 표시 → 기본 10/20 cycle */
+	meter[id].rcrd[0].post = DEF_POST_CYC;
+
 	meter[id].pqRpt.active = 1;
 	meter[id].trend[0].chan[0] = 1;
 	meter[id].trend[0].chan[1] = 2;
@@ -484,6 +487,12 @@ int loadPqeDef(void) {
 		}
 	}
 	fclose(fp);
+	for (id = 0; id < METER_CH_COUNT; id++) {	/* 0/0 으로 저장된 옛 파일 = 미설정 → 기본값 표시 */
+		if (meter[id].rcrd[0].pre == 0 && meter[id].rcrd[0].post == 0) {
+			meter[id].rcrd[0].pre = DEF_PRE_CYC;
+			meter[id].rcrd[0].post = DEF_POST_CYC;
+		}
+	}
 	printf("[[Load PqeDef(%s)]]\n", PQE_DEF_FILE);
 	return 0;
 }

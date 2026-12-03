@@ -378,8 +378,8 @@ typedef struct {
 
 //// Sag/Swell Capture용
 #define	N_LFCAP	(1600*3)	/* 4800 = 30cycle@50Hz(600ms@8kHz) 최대 캡처 버퍼 */
-#define	DEF_PRE_CYC	6		/* 기본 pre-trigger(cycle) — 레지스터 미설정 시 */
-#define	DEF_POST_CYC	18		/* 기본 post-trigger(cycle) */
+#define	DEF_PRE_CYC	10		/* 기본 pre-trigger(cycle) — 레지스터 미설정 시 (26/12/03 6→10) */
+#define	DEF_POST_CYC	20		/* 기본 post-trigger(cycle) (26/12/03 18→20, 합 30 = N_LFCAP) */
 
 typedef struct {
 	uint64_t ts;		// 발생시각
