@@ -324,3 +324,4 @@
 2026/12/04 : [FTP 보안] anonymous 접속 차단(main.c ftpServerCheckUserCallback·GetFilePermCallback) — 종전엔 비밀번호 없이 NOR 전체 읽기 + /temp 쓰기 가능. ftpuser 만 허용(confWebApp 은 ftpuser/7300 사용, 영향 없음)
 2026/12/04 : [파형 Pre/Post 기본값] 포맷 후 Configuration > Meter > Waveform Pre/Post 가 0 으로 표시(initMeterPqeSettings 에 rcrd 기본값 누락, 동작은 내부 6/18 cycle) → DEF_PRE_CYC 6→10·DEF_POST_CYC 18→20(합 30 = N_LFCAP), initMeterPqeSettings 에 rcrd[0].pre/post 기본값, loadPqeDef 에서 0/0 저장값은 10/20 으로 보정(사용자 설정값은 유지)
 2026/12/04 : [내장웹 대시보드] Power Factor·Power·Energy 카드 — PF 원 | P·Q·S 3칸, Imp./Exp. 에너지를 카드 아래 전체 너비로(.pwrbox.egy 를 pwrcol 밖으로, flex 고정·min-height 48px). web_index_gz.h 재생성. 실기 화면 미확인
+2026/12/04 : [문서·펌웨어 무변경] TODO.md — 10.10.1.66 업데이트 완료(12/03 03:14 자동 조각 모음 OK 62.8초, 3.2→14.2MB), ★다음 작업: 웹 System Status 리셋 원인·가동 시간 표시(1.66 12/02 18:13 경 재시작, Heart Bit 역산). WORKLOG 12/04
