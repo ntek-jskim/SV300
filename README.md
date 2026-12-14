@@ -88,7 +88,7 @@ CycloneTCP(웹·Modbus TCP·FTP·mDNS·SNMP·MQTT) + RTX, 내장웹(web.c) + 외
 
 ## 3. 메모리 사용 현황 (일정 마감 시 갱신)
 
-> 기준: **2026-12-02**, 필드 타깃 `SV300_3CH_app_16M`(`SV300_3CH_app` 동일), 12/02 마감 커밋 빌드(EMC 방사 저감·NOR 유지관리·usrApp.bin 삭제·웹 NOR 타일 포함), 0E/2W(L6314W 무해).
+> 기준: **2026-12-14**, 필드 타깃 `SV300_3CH_app_16M`(`SV300_3CH_app` 동일), 12/14 마감 커밋 빌드(리셋 원인·가동 시간 표시·부팅 재부팅 반복 대책·PQ 보관 60일 포함), 0E/2W(L6314W 무해).
 > 수치 출처: `keil/<타깃>.map` 의 Load/Execution Region. NOR 사용량은 장비 콘솔 `DIR`(파일 합계·`bytes free`)로 확인한다.
 
 ### 3.1 내부 메모리 (LPC4357)
@@ -96,11 +96,12 @@ CycloneTCP(웹·Modbus TCP·FTP·mDNS·SNMP·MQTT) + RTX, 내장웹(web.c) + 외
 | 영역 | 주소 | 용도 | 크기 | 사용 | 남음 |
 |---|---|---|---|---|---|
 | Flash Bank A — 부트로더 | 0x1A000000 | `SV300_boot` (약 67KB, 섹터 0~8) | 128KB | 약 67KB | 앱 배치 경계 — 쓰지 않음 |
-| **Flash Bank A — 앱** | 0x1A020000 | 펌웨어 코드·상수·초기값, 내장웹(gzip 36,373B) | 384KB (0x60000) | **362,328B** | **30,888B (30.2KB, 7.9%)** |
+| **Flash Bank A — 앱** | 0x1A020000 | 펌웨어 코드·상수·초기값, 내장웹(gzip 36,616B) | 384KB (0x60000) | **363,088B** | **30,128B (29.4KB, 7.7%)** |
 | Flash Bank B | 0x1B000000 | 미사용 | 512KB | 0 | 512KB — 앱 확장 후보(부트로더·scatter 변경 필요) |
 | EEPROM | 0x20040000 | 교정값 `METER_CAL`(836B, `storeHwSettings`) | 16KB | 836B | 약 15.2KB |
-| SRAM 0x2000 (RW_IRAM1) | 0x20000000 | RW/ZI 변수 | 64KB | 57,440B | 8,096B |
-| SRAM 0x1000 (RW_IRAM2) | 0x10000000 | RW/ZI 변수 | 32KB | 24,684B | 8,084B |
+| SRAM 0x2000 (RW_IRAM1) | 0x20000000 | RW/ZI 변수 | 64KB | 57,456B | 8,080B |
+| SRAM 0x1000 (RW_IRAM2) | 0x10000000 | RW/ZI 변수 | 32KB | 24,688B | 8,080B |
+| RTC 백업 레지스터 (REGFILE) | 0x40041000 | 리셋 원인 56~59(매직·사유·마지막 생존 시각·부팅 횟수, 12/14) — 배터리 유지, 부트로더 미사용 | 256B (64워드) | 16B | 240B |
 | SRAM 스택 | 0x10082000 | MSP 스택 | 32KB | 32KB(고정) | — |
 
 ### 3.2 외부 메모리
@@ -112,14 +113,24 @@ CycloneTCP(웹·Modbus TCP·FTP·mDNS·SNMP·MQTT) + RTX, 내장웹(web.c) + 외
 | **FRAM** (I2C `FM24CL64`) | 에너지 누적 `ENERGY_NVRAM` 교대 2슬롯: #1 0~1167, #2 4096~5263 (seq·쓰기 후 검증). 512(옛 2번째 위치)는 업데이트 첫 부팅 이전만 읽음 | 8KB | 2,336B | 5,856B |
 
 - FRAM 의 수요(`storeDemandNVR` 2048~)·에너지 로그(`storeEnergyLogNVR` 1024~)는 **호출처 없음**(수요·에너지 로그는 NOR 파일로 저장). 다시 쓰면 에너지 #1(0~1167)·#2(4096~)와 겹치므로 위치 재배치가 먼저다.
-- 내부 플래시 여유 추이: 11/16 57.9KB(gzip 적용 직후) → 11/18 45.1KB → 11/19 39.2KB(Feeder·로그 조회 API·로고 업로드·SV900 화면) → 11/20 34.6KB(설정·관리·PQ 화면 SV900, Report 주 선택) → 12/02 30.2KB(NOR 유지관리·웹 NOR 타일)
+- 내부 플래시 여유 추이: 11/16 57.9KB(gzip 적용 직후) → 11/18 45.1KB → 11/19 39.2KB(Feeder·로그 조회 API·로고 업로드·SV900 화면) → 11/20 34.6KB(설정·관리·PQ 화면 SV900, Report 주 선택) → 12/02 30.2KB(NOR 유지관리·웹 NOR 타일) → 12/14 29.4KB(리셋 원인 표시·대시보드 배치·Pre/Post 기본값)
 
 ### 3.3 NOR 파일시스템 유지관리 (26/12/02, [FS.c](src/FS.c) "NOR 파일시스템 유지관리")
 - **배경(12/02 실기)**: 16MB NOR 에 파일 1.9MB 뿐인데 `0 bytes free` → egy15·수요·PQ 주간 파일 생성 실패·유실. RL-FlashFS EFS 는 64KB 블록 안 데이터가 모두 지워져야 회수하는데, 자주 다시 쓰는 작은 파일과 10분마다 덧붙이는 `pq_ql` 이 같은 블록에 섞여 어느 블록도 회수되지 않았다(GEMS3520 11/30 과 같은 원인)
 - **안전한 다시 쓰기**: `fsSafeOpen`/`fsSafeClose` — 임시 파일(`이름_t`)에 다 쓴 뒤에만 옛 파일 삭제·이름 변경(공간 없으면 옛 파일 유지, `[FS] write FAIL … (old file kept)`). 끊긴 경우 `fsSafeOpenRead` 가 다음 읽기 때 복구(`[FS] recovered`). 대상: 에너지(15분·일)·수요·Max/Min·알람 상태·알람/이벤트 FIFO·이벤트 목록 정리·설정·알람/PQE 정의·SNMP engineBoots·**PQ 주간(qw)**. **새 파일을 "wb" 로 다시 쓰는 코드를 추가할 때는 이 함수를 쓴다**
 - **감시·조각 모음**: FS_task 가 1시간마다 `ffree` → 4MB 미만이면 현지 03시대 하루 1회 `fdefrag`, 1MB 미만이면 즉시(6시간 간격). 콘솔 `DEFRAG` = 즉시 실행(`[FS] defrag ok rc=0 …ms, free A -> B KB`). 실행 중 FS_task 를 LLOW 로 내리고 FS·Shell·IOM 감시를 잠시 끔. FTP·FW 업로드·로고 파일이 열려 있으면 보류(`postponed`) — FTP 열기·닫기·삭제·이름 변경도 `fsFileLock` 안에서
-- **실측(12/02 .125, 포맷 직후)**: DEFRAG 0.7초(파일 23KB)·2.6초(300KB 추가), FTP 업로드 중 `postponed` 확인. 조각화가 쌓인 뒤 소요 시간·조각 모음 중 정전은 미확인
+- **실측(12/02 .125, 포맷 직후)**: DEFRAG 0.7초(파일 23KB)·2.6초(300KB 추가), FTP 업로드 중 `postponed` 확인. 조각 모음 중 정전은 미확인
+- **실측(현장 10.10.1.66, 조각화 누적)**: 자동 조각 모음 12/03 03:14 OK 62.8초 3.2→14.2MB, 12/14 03:02 OK 63.6초 3.0→13.0MB(약 11일 간격). .125 는 조각 약 0.44MB/일
 - **원격 확인**: 웹 Administration > System Status `NOR Free`·`NOR Checked`·`Last Defrag`·`Defrag Result`(`/api/fsinfo`, 웹은 FS 접근 없음)
+- **PQ 로그 보관 60일**(`QUAL_KEEP_DAYS`, 12/14 90→60): `pq_ql` 주당 약 770KB(1채널) → 약 6.6MB. 90일이면 살아 있는 파일이 10MB 넘어 조각 모음 후에도 4MB 기준에 매일 걸린다. 한도 `FLASH_LOG_BUDGET_PQ` 11.5MB 는 유지(3채널 기록 장비는 재검토 — TODO)
+- **★부팅 재부팅 반복(12/14 .125)**: 조각화된 NOR 에서 부팅 중 `initPQHeader` 의 파일 열기가 오래 걸려(DIR 6초 상태) REALTIME 인 Meter0 가 CPU 를 점유 → LED 태스크의 외부 WDT kick 이 끊겨 부팅마다 리셋. Meter0 는 `initPQHeader` 동안만 LOW 로 내려간다(§4.2)
+
+### 3.4 리셋 원인·가동 시간 (26/12/14, [debug.c](src/debug.c) "리셋 원인·가동 시간")
+- 웹 System Status `Last Reset`·`Up Since`(같은 `/api/fsinfo`), 콘솔 부팅 시 `[RST] cause=… ext=0x… lastAlive=… boot#n`
+- 계획된 리셋은 직전에 RTC 백업 레지스터(REGFILE 56~59)에 사유 기록: `Reboot cmd`(웹·Modbus·콘솔·runFlag=0), `FW update`, `Factory reset`, `Task stall #Tid`(taskMonitor 감시 초과, 풀리면 지움)
+- 사유가 없으면 RGU `RESET_EXT_STAT0`: EXT_RESET = `Ext reset`(외부 WDT 칩이 kick 못 받음 = 시스템 멈춤, 또는 리셋 버튼), BOD = `Brown-out`, 비트 없음 = `Power-on`(12/14 .125 전원 차단 실측 확인)
+- 계획 없는 리셋은 `@마지막 생존 시각 (off 꺼져 있던 시간)` — LED 태스크가 1초마다 REGFILE 에 UTC 기록. off 수 초 = WDT·리셋, 길면 정전
+- 부하: 부팅 시 레지스터 읽기 1회, 운전 중 1초 1회 레지스터 1워드 쓰기·tick 카운터 1개. **NOR 쓰기 없음**
 
 ---
 
@@ -155,7 +166,7 @@ CycloneTCP(웹·Modbus TCP·FTP·mDNS·SNMP·MQTT) + RTX, 내장웹(web.c) + 외
 - `_WDT_EN` 빌드: LED 태스크가 100ms 마다 `taskMonitor()` — 등록 태스크의 루프 카운트가 한도 동안 0 이면 `@@ wdtError, ix=<Tid>` 를 찍고 WDT 클리어를 멈춰 리셋. `ix` 는 [meter.h](src/meter.h) `Tid_*`(1=Shell, 3=Wave, 5=Metering, 7=Meter, 8=Meter2, 9=Fs, 11=Iom, 13=CmdProc, 14=Led)
 - 한도 = `_enableTaskMonitor(id, n)` 의 n×100ms. `errCnt` 가 uint8 이라 **최대 250(25초)**
 - **같은 우선순위 기아**: `OS_ROBIN=0` 이라 LOW 태스크가 오래 돌면 같은 LOW(IOM·웹·FTP)와 LLOW(Shell·FFT)가 멈춘다 — 웹 응답 끊김·감시 초과 리셋의 원인
-- **NOR 파일 작업은 FS_task 에서만**. REALTIME·HIGH 태스크는 스냅샷·플래그만 세우고 FS_task 가 기록한다(Meter0 에서 `ffind` 로 25초 정지했던 사례, 11/05 이관)
+- **NOR 파일 작업은 FS_task 에서만**. REALTIME·HIGH 태스크는 스냅샷·플래그만 세우고 FS_task 가 기록한다(Meter0 에서 `ffind` 로 25초 정지했던 사례, 11/05 이관). 부팅 초기화처럼 피할 수 없으면 그 동안 `os_tsk_prio_self(LOW)` 로 낮춘다 — LED 태스크(HHIGH)가 외부 WDT 를 kick 해야 한다(12/14 Meter0 `initPQHeader` 부팅 재부팅 반복 사례)
 - NOR EFS `ffind` 는 1회 수 초 → 반복 루프마다 `FS_FIND_YIELD()`(감시 카운트 + 1 tick 양보), 존재 확인은 `fopen("rb")`, 용량 정리는 하루 1회(11/20 트렌드 저장으로 무한 리부팅 사례)
 - 부하 확인: 콘솔 `CPU`(부하율 + 태스크별 호출 누적), 기아 확인: `[LOWLAG]` 로그
 - NOR 조각 모음(`fdefrag`, 한 번의 긴 호출) 동안 FS_task 는 LLOW 로 내려가고 FS·Shell·IOM 감시를 잠시 끈다 — 그동안 콘솔 응답 없음(§3.3)

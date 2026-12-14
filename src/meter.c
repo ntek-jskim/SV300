@@ -10,14 +10,15 @@
 #include "string.h"
 #include "time.h"
 #include "crc.h"
+#include "debug.h"
 #include "alarm.h"
 #include "snmp_trap.h"
 #include "snmp_cfg.h"
 
-#define	FW_VER	0005
+#define	FW_VER	0006
 #define	FW_BUILD_YEAR 26
 #define	FW_BUILD_MON  12
-#define	FW_BUILD_DAY  02
+#define	FW_BUILD_DAY  14
 
 #define	SQRT_2	 1.414213562 
 
@@ -3208,6 +3209,7 @@ void FS_task(void *arg)
 			meter[id].cntl.factReset = 0;
 			meter[id].cntl.saveSetting = 0;
 			printf("[[INITDB: saved, NVIC_SystemReset]]\n");
+			rstMark(RST_FACTORY, 0);	/* [26/12/14] 리셋 원인 */
 			NVIC_SystemReset();
 			meter[id].cntl.runFlag = 0;
 		}
@@ -5944,7 +5946,11 @@ void Meter0_Task(void *param)
 	ExtINTR_Enable(0);	// PINT0
 	//os_itv_set(5);
 	
-	/* PQ/FlashFS: M0에서만 직렬 init (M1/M2 동시 FS 접근 방지) */
+	/* PQ/FlashFS: M0에서만 직렬 init (M1/M2 동시 FS 접근 방지)
+	 * [26/12/14] 조각화된 NOR 에서는 fopen 이 파일 기록을 오래 훑어(DIR 6초 실측) REALTIME 인 이 태스크가
+	 *  수 초 CPU 를 점유 → LED 태스크(HHIGH)의 외부 WDT kick 이 끊겨 부팅마다 리셋(재부팅 반복, .125 실측).
+	 *  FS 초기화 동안만 LOW 로 낮춰 WDT kick·웹 등이 돌게 하고, 끝나면 REALTIME 으로 되돌린다. */
+	os_tsk_prio_self(OS_TASK_PRIORITY_LOW);
 	initPQHeader(0);
 #ifndef CH1
 	initPQHeader(1);
@@ -5952,6 +5958,7 @@ void Meter0_Task(void *param)
 	initPQHeader(2);
 #endif
 #endif
+	os_tsk_prio_self(OS_TASK_PRIORITY_REALTIME);	/* app_main.c Meter0 생성 우선순위 */
 
 	_enableTaskMonitor(Tid_Meter, 50);
 	

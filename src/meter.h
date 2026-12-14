@@ -132,7 +132,7 @@ int loadPqeDef(void);
 
 /* 로그 로테이션 보존정책 — 새 로그 생성 시 오래된 것 1개 정리(용량 예산 트림과 병행). */
 #define	CAP_KEEP_EVENTS		100	/* PQ 캡처: WSAG/WSWL/WOC 계열·DSAG/DSWL/DOC 계열 각각 최근 100 이벤트 */
-#define	QUAL_KEEP_DAYS		90	/* ql/qw(주간): 최근 90일 */
+#define	QUAL_KEEP_DAYS		60	/* ql/qw(주간): 최근 60일 — 26/12/14 90→60(살아 있는 파일 축소 → 조각 모음 후 여유 확보) */
 #define	EGY_KEEP_MONTHS		6	/* 에너지 아카이브(월간): 최근 6개월. 15분 슬롯(96)로 레코드 1552B/일(약 4배↑) → 6개월 유지로 예산 1MB 내 */
 uint32_t logCutoffKeyDays(int days);	/* meter.c: days일 전 날짜키(YYYYMMDD), RTC 미설정 시 0 */
 uint32_t logCutoffKeyMonths(int months);	/* meter.c: months개월 전 월키(YYYYMM), RTC 미설정 시 0 */

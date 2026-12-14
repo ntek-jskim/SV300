@@ -345,8 +345,72 @@ void Board_PHY_Reset(int m) {
       LPC_GPIO_PORT->CLR[_ETC_GPIO[3][0]] = (1 << _ETC_GPIO[3][1]);
 }
 
+/*=========================== 리셋 원인·가동 시간 [26/12/14] ===========================
+ * 외부 WDT 칩(PE.0 arm / PE.1 kick)은 RESET 핀으로 리셋하므로 하드웨어상으로는 리셋 버튼과 같은
+ * EXT_RESET 으로 보인다. 그래서 계획된 리셋(재시작 명령·FW 업데이트·공장 초기화·태스크 멈춤)은
+ * 직전에 RTC 백업 레지스터(REGFILE, 배터리 유지·리셋에도 유지, 부트로더 미사용)에 사유를 남긴다.
+ * 사유 없이 EXT_RESET = 계획 없는 외부 리셋(외부 WDT 가 kick 못 받음 = 시스템 멈춤, 또는 리셋 버튼),
+ * 상태 비트 없음 = 전원 투입(정전 복귀). 운전 중 부하 = 1초 1회 레지스터 1워드 쓰기뿐. */
+#define RST_RF			((volatile uint32_t *)0x40041000UL)	/* LPC_REGFILE->REGFILE[64] */
+#define RST_RF_MAGIC	56
+#define RST_RF_REASON	57
+#define RST_RF_ALIVE	58
+#define RST_RF_BOOTS	59
+#define RST_MAGIC		0x52535431UL	/* 'RST1' */
+
+volatile uint32_t g_upSec;
+static RST_INFO s_rst;
+
+void rstInfoInit(void)
+{
+	uint32_t ext = LPC_RGU->RESET_EXT_STAT0, reason = 0;
+
+	LPC_RGU->RESET_EXT_STAT0 = 0;		/* 다음 리셋 판정을 위해 지움 */
+	s_rst.extStat = ext;
+	if (RST_RF[RST_RF_MAGIC] == RST_MAGIC) {
+		reason = RST_RF[RST_RF_REASON];
+		s_rst.lastAlive = RST_RF[RST_RF_ALIVE];
+		s_rst.bootCnt = RST_RF[RST_RF_BOOTS] + 1;
+	} else {
+		s_rst.bootCnt = 1;				/* 백업 배터리 교체·첫 부팅 */
+	}
+	if ((reason & 0xFF) != RST_NONE) {
+		s_rst.cause = (uint8_t)(reason & 0xFF);
+		s_rst.task  = (uint8_t)(reason >> 8);
+	} else if (ext & RGU_RESET_EXT_STAT0_BOD_RESET_Msk)  s_rst.cause = RST_BOD;
+	else if (ext & RGU_RESET_EXT_STAT0_WWDT_RESET_Msk)   s_rst.cause = RST_WWDT;
+	else if (ext & RGU_RESET_EXT_STAT0_EXT_RESET_Msk)    s_rst.cause = RST_EXT;
+	else                                                  s_rst.cause = RST_POWER;
+
+	RST_RF[RST_RF_REASON] = RST_NONE;
+	RST_RF[RST_RF_BOOTS]  = s_rst.bootCnt;
+	RST_RF[RST_RF_MAGIC]  = RST_MAGIC;
+}
+
+void rstMark(int cause, int task)
+{
+	if ((RST_RF[RST_RF_REASON] & 0xFF) == RST_NONE || cause == RST_FWUPD || cause == RST_FACTORY)
+		RST_RF[RST_RF_REASON] = (uint32_t)(cause & 0xFF) | ((uint32_t)(task & 0xFF) << 8);
+}
+
+void rstClearStall(void)
+{
+	if ((RST_RF[RST_RF_REASON] & 0xFF) == RST_STALL)
+		RST_RF[RST_RF_REASON] = RST_NONE;
+}
+
+void rstAlive(uint32_t utc)
+{
+	RST_RF[RST_RF_ALIVE] = utc;
+}
+
+const RST_INFO *rstInfoGet(void)
+{
+	return &s_rst;
+}
+
 void Board_WDT_Enable() {
-   // assert 
+   // assert
 	LPC_GPIO_PORT->SET[_WDT_GPIO[0][0]] = (1 << _WDT_GPIO[0][1]);
 }
 

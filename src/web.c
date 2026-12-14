@@ -32,6 +32,7 @@
 #include "web.h"
 #include "meter.h"
 #include "snmp_cfg.h"
+#include "debug.h"
 
 extern METER_DEF meter[];
 
@@ -1589,17 +1590,22 @@ static error_t apiLogoInfo(HttpConnection *c)
  *  FS_task 가 1시간마다 점검한 값만 돌려준다(FS 접근 없음). 시각은 UTC epoch, 0 = 없음 */
 static error_t apiFsInfo(HttpConnection *c)
 {
-	char b[200];
+	char b[300];
 	FS_MAINT_INFO fi;
+	const RST_INFO *ri = rstInfoGet();
 
 	fsMaintGetInfo(&fi);
 	if (beginJson(c)) return ERROR_WRITE_FAILED;
+	/* [26/12/14] rc·rt = 리셋 원인·멈춘 태스크, ra = 리셋 직전 생존 시각, bc = 부팅 횟수, boot = 부팅 시각(UTC) */
 	snprintf(b, sizeof(b),
 		"{\"ok\":true,\"valid\":%u,\"free\":%u,\"chk\":%u,\"dfTs\":%u,\"dfRc\":%d,\"dfMs\":%u,"
-		"\"dfFrom\":%u,\"dfTo\":%u,\"dfCnt\":%u,\"dfPost\":%u}",
+		"\"dfFrom\":%u,\"dfTo\":%u,\"dfCnt\":%u,\"dfPost\":%u,"
+		"\"rc\":%u,\"rt\":%u,\"rx\":%u,\"ra\":%u,\"bc\":%u,\"boot\":%u}",
 		(unsigned)fi.valid, (unsigned)fi.freeKB, (unsigned)fi.checkTs, (unsigned)fi.defragTs, (int)fi.defragRc,
 		(unsigned)fi.defragMs, (unsigned)fi.defragKb0, (unsigned)fi.defragKb1, (unsigned)fi.defragCnt,
-		(unsigned)fi.postponed);
+		(unsigned)fi.postponed,
+		(unsigned)ri->cause, (unsigned)ri->task, (unsigned)ri->extStat, (unsigned)ri->lastAlive,
+		(unsigned)ri->bootCnt, (unsigned)(sysTick1s - g_upSec));
 	w(c, b);
 	return httpCloseStream(c);
 }
@@ -1727,6 +1733,7 @@ static error_t apiFwApply(HttpConnection *c)
 	}
 	if (beginJson(c)) return ERROR_WRITE_FAILED;
 	w(c, "{\"ok\":true,\"rebooting\":true}");
+	rstMark(RST_FWUPD, 0);	/* [26/12/14] 리셋 원인 = FW 업데이트 */
 	reqReboot(0x1234);	/* 지연 리부팅(플래그) → 응답 flush 후 부트로더가 usrApp.bin 굽기 */
 	return httpCloseStream(c);
 }
@@ -2689,11 +2696,17 @@ static const char INDEX_HTML[] =
 "var SYSST=['Heart Bit','Modbus RX','Alarm STS','Event STS','RSTP STS #0','RSTP STS #1','SNTP STS','DEV STS','NET STS','TOT STS'];\n"
 "function sysStat(){if(!$('ss0'))return Promise.resolve();return Promise.all([j('/api/regs?addr=7092&n=10').then(function(r){if(!r.d||!r.d.ok)return;SYSST.forEach(function(l,k){var e=$('ss'+k);if(e)e.textContent=r.d.words[k];});}),fsStat().catch(function(){})]);}\n"
 /* [26/12/02] NOR 남은 공간·조각 모음 결과(/api/fsinfo, FS_task 1시간 점검값) — 콘솔 없이 원격 장비 상태 확인용 */
-"var FSST=['NOR Free','NOR Checked','Last Defrag','Defrag Result'];\n"
+"var FSST=['NOR Free','NOR Checked','Last Defrag','Defrag Result','Last Reset','Up Since'];\n"
+/* [26/12/14] 리셋 원인(같은 /api/fsinfo 응답, 추가 요청 없음). @시각 = 계획 없는 리셋 직전 마지막 생존 시각 */
+"var RSTN=['-','Power-on','Ext reset','Brown-out','Int WDT','Reboot cmd','FW update','Factory reset','Task stall'];\n"
 "function kbs(k){return k>=1024?(k/1024).toFixed(1)+' MB':k+' KB'}\n"
+/* 꺼져 있던 시간 = 부팅 시각 - 마지막 생존 시각(부트로더 수 초 포함). 수 초 = WDT/리셋, 길면 정전 */
+"function dur(s){return s<120?s+'s':s<7200?Math.round(s/60)+'m':s<172800?(s/3600).toFixed(1)+'h':Math.round(s/86400)+'d'}\n"
 "function fsStat(){return j('/api/fsinfo').then(function(r){var d=r.d;if(!d||!d.ok)return;\n"
 " var v=[d.valid?kbs(d.free):'-',d.valid?ts2(d.chk):'-',d.dfTs?ts2(d.dfTs):'-',\n"
-"  d.dfTs?((d.dfRc?'FAIL '+d.dfRc:'OK')+' '+(d.dfMs/1000).toFixed(1)+'s, '+kbs(d.dfFrom)+' \\u2192 '+kbs(d.dfTo)):(d.dfPost?'postponed x'+d.dfPost:'-')];\n"
+"  d.dfTs?((d.dfRc?'FAIL '+d.dfRc:'OK')+' '+(d.dfMs/1000).toFixed(1)+'s, '+kbs(d.dfFrom)+' \\u2192 '+kbs(d.dfTo)):(d.dfPost?'postponed x'+d.dfPost:'-'),\n"
+"  (RSTN[d.rc]||('? '+d.rc))+(d.rc==8?' #'+d.rt:'')+((d.rc<5||d.rc==8)&&d.ra?' @'+ts2(d.ra)+(d.boot>d.ra?' (off '+dur(d.boot-d.ra)+')':''):''),\n"
+"  d.boot?ts2(d.boot)+' (#'+d.bc+')':'-'];\n"
 " FSST.forEach(function(l,k){var e=$('fs'+k);if(e){e.textContent=v[k];e.title=v[k];}});});}\n"
 "var SYSICO={fr:\"<svg viewBox='0 0 24 24' stroke-width='1.25'><path d='M19 14v-2h2l-9 -9l-9 9h2v7a2 2 0 0 0 2 2h2.5'/><path d='M9 21v-6a2 2 0 0 1 2 -2h2a2 2 0 0 1 1.75 1.032'/><path d='M15.536 17.586a2.123 2.123 0 0 0 -2.929 0a1.951 1.951 0 0 0 0 2.828c.809 .781 2.12 .781 2.929 0c.809 -.781 -.805 .778 0 0l1.46 -1.41l1.46 -1.419'/><path d='M15.54 17.582l1.46 1.42l1.46 1.41c.809 .78 -.805 -.779 0 0s2.12 .781 2.929 0a1.951 1.951 0 0 0 0 -2.828a2.123 2.123 0 0 0 -2.929 0'/></svg>\",\n"
 " rb:\"<svg viewBox='0 0 24 24' stroke-width='2'><line x1='12' y1='6' x2='12' y2='12'/><path d='M17 7.5a6.5 6.5 0 1 1-10 0'/></svg>\"};\n"

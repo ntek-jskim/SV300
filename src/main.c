@@ -1125,6 +1125,15 @@ int_t main(void)
 
 /* Sets up DEBUG UART */
 	Board_Debug_Init();
+	rstInfoInit();		/* [26/12/14] 리셋 원인 판정(레지스터 읽기 1회) */
+	{
+		static const char *const rn[] = { "-", "power-on", "ext reset", "brown-out", "int wdt",
+		                                  "reboot cmd", "fw update", "factory reset", "task stall" };
+		const RST_INFO *ri = rstInfoGet();
+		printf("[RST] cause=%s task=%u ext=0x%02x lastAlive=%u boot#%u\n",
+		       rn[ri->cause < 9 ? ri->cause : 0], (unsigned)ri->task, (unsigned)ri->extStat,
+		       (unsigned)ri->lastAlive, (unsigned)ri->bootCnt);
+	}
 
    //Configure I/Os
    ioInit();

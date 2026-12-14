@@ -169,15 +169,18 @@ void wdtEnable() {
 	Board_WDT_Enable();
 }
 
-// 매 100ms 마다 호출된다 
+static uint8_t s_stallMarked;	/* [26/12/14] 태스크 멈춤 사유를 REGFILE 에 기록했는지 */
+
+// 매 100ms 마다 호출된다
 void taskMonitor() {
 	int i, wdtError=0, ix=0;
 	
 	if (pcntl->wdtEn == 0) {
 		if (pcntl->runFlag == 0) {
+			rstMark(RST_REBOOT, 0);	/* [26/12/14] 사유가 없으면 '재시작 명령' */
 			Board_WDT_Enable();	// reboot
-		}		
-	}		
+		}
+	}
 	else {			
 		for (i=0; i<32; i++) {
 			if (pcntl->wdtTbl[i].enable) {
@@ -196,9 +199,12 @@ void taskMonitor() {
 
 		if (wdtError == 0 && pcntl->runFlag) {
 			Board_WDT_Clear();
+			if (s_stallMarked) { rstClearStall(); s_stallMarked = 0; }	/* 멈춤이 풀림 */
 		}
 		else {
 			printf("@@@@ wdtError, ix=%d, errCnt=%d @@@\n", ix, pcntl->wdtTbl[ix].errCnt);
+			if (wdtError && !s_stallMarked) { rstMark(RST_STALL, ix); s_stallMarked = 1; }	/* [26/12/14] 외부 WDT 리셋 전 태스크 기록 */
+			else if (!wdtError) rstMark(RST_REBOOT, 0);	/* runFlag=0 → 재시작 대기 */
 		}
 		if(wdtError)
 	   		pInfo->DEV_sts = STS_ERROR;
@@ -857,6 +863,7 @@ void Shell_Task(void *arg)
 
 	   if(ts1s != sysTick1s) {
 			ts1s = sysTick1s;
+			rstAlive(ts1s);		/* [26/12/14] 생존 시각 → 다음 부팅 때 리셋 시각 추정 */
 			for(j=1; j<3; j++) {
 				/* j=1 → LED_RSTP_L(3, LEFT), j=2 → LED_RSTP_R(4, RIGHT). 에러 시 점등 */
 				int ledRstp = LED_RSTP_L + (j-1);
@@ -934,6 +941,7 @@ void tickHandler() {
 	if (++tick >= 1000) {
 //		Board_LED_Toggle(0);
 		sysTick1s++;
+		g_upSec++;		/* [26/12/14] 가동 시간(초) — 시각 변경과 무관 */
 		/* [CPU 부하율] 직전 1초 idle 증분만 스냅샷(가벼운 뺄셈 1회). g_idleMax(무부하 기준)는
 		 *  쓰레드 생성 전 cpuCalibIdle()로 확정되어 여기선 갱신 안 함. 부하율은 shell 'CPU'에서 계산. */
 		{

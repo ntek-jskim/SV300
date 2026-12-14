@@ -150,6 +150,23 @@ void Board_PHY_reset(int m);
 void Board_Debug_Init(void);
 #endif
 
+/* [26/12/14] 리셋 원인·가동 시간 — 부팅 시 1회 판정, 운전 중 RTC 백업 레지스터(REGFILE) 1워드 갱신만(NOR 쓰기 없음) */
+enum { RST_NONE = 0, RST_POWER, RST_EXT, RST_BOD, RST_WWDT, RST_REBOOT, RST_FWUPD, RST_FACTORY, RST_STALL };
+typedef struct {
+	uint8_t  cause;			/* RST_* */
+	uint8_t  task;			/* RST_STALL 일 때 멈춘 태스크 번호(wdtTbl 인덱스) */
+	uint16_t _r;
+	uint32_t extStat;		/* RGU RESET_EXT_STAT0 원값(진단용) */
+	uint32_t lastAlive;		/* 리셋 직전 마지막 생존 시각(UTC epoch, 0 = 없음) */
+	uint32_t bootCnt;		/* 부팅 횟수(백업 배터리 유지 동안 누적) */
+} RST_INFO;
+void rstInfoInit(void);				/* main() 초반 1회 */
+void rstMark(int cause, int task);	/* 계획된 리셋 직전 사유 기록(이미 있으면 유지) */
+void rstClearStall(void);			/* 태스크 멈춤이 풀리면 사유 지움 */
+void rstAlive(uint32_t utc);		/* 1초 1회: 생존 시각 */
+const RST_INFO *rstInfoGet(void);
+extern volatile uint32_t g_upSec;	/* 부팅 후 초(tickHandler) */
+
 //Deprecated definitions
 #define TRACE_LEVEL_NO_TRACE TRACE_LEVEL_OFF
 
