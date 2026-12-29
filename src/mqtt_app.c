@@ -58,12 +58,12 @@ static const char *feederType(uint16_t w)
 	}
 }
 
-static float avg3(const float *v, int from, int n)
+static float avg3(const float *v, int from, int n, int step)
 {
 	float s = 0;
 	int i;
 	for (i = 0; i < n; i++)
-		s += v[from + i];
+		s += v[from + i * step];
 	return n ? s / n : 0;
 }
 
@@ -87,7 +87,7 @@ static int buildPayload(void)
 	for (f = 0; f < MAX_CH; f++) {
 		const SMP_CHANNEL *d = &m->ch[f];
 		uint16_t w = d->cbType;
-		int n = f + 1, p0 = 0, np = 3;
+		int n = f + 1, p0 = 0, np = 3, st = 1;
 		const float *u = d->U;
 
 		if (w == NOT_USED)
@@ -96,22 +96,24 @@ static int buildPayload(void)
 			p0 = w - WM_1LN1CT_L1;
 			np = 1;
 		}
-		else if (w == WM_1LL2CT)
+		else if (w == WM_1LL2CT) {	/* 1P3W: 값이 [0]·[2] 자리에 있음([1]은 0) */
 			np = 2;
+			st = 2;
+		}
 		else if (w == WM_3LL2CT || w == WM_3LL3CT)
 			u = d->Upp;									/* 3P3W: 선간전압 */
 
 		ap(",{\"ts\":%lu000,\"values\":{\"f%d_type\":\"%s\"", (unsigned long)utc, n, feederType(w));
 		for (k = 0; k < np; k++)
-			ap(",\"f%d_volt%d\":%.3f", n, k + 1, u[p0 + k]);
+			ap(",\"f%d_volt%d\":%.3f", n, k + 1, u[p0 + k * st]);
 		for (k = 0; k < np; k++)
-			ap(",\"f%d_amp%d\":%.3f", n, k + 1, d->I[p0 + k]);
+			ap(",\"f%d_amp%d\":%.3f", n, k + 1, d->I[p0 + k * st]);
 		ap(",\"f%d_watt\":%.3f,\"f%d_var\":%.3f,\"f%d_VA\":%.3f,\"f%d_PF\":%.3f",
 		   n, d->Ptot, n, d->Qtot, n, d->Stot, n, d->PFtot);
 		ap(",\"f%d_kwh_imp\":%lu,\"f%d_kvarh_imp\":%lu,\"f%d_kvah\":%lu",
 		   n, (unsigned long)d->kWh_imp, n, (unsigned long)d->kVARh_imp, n, (unsigned long)d->kVAh);
 		ap(",\"f%d_unbal\":%.3f,\"f%d_thd\":%.3f}}",
-		   n, d->Iunb, n, avg3(d->THD_I, p0, np));
+		   n, d->Iunb, n, avg3(d->THD_I, p0, np, st));
 	}
 	ap("]");
 	return mqttPos;

@@ -15,10 +15,10 @@
 #include "snmp_trap.h"
 #include "snmp_cfg.h"
 
-#define	FW_VER	0006
+#define	FW_VER	0007
 #define	FW_BUILD_YEAR 26
 #define	FW_BUILD_MON  12
-#define	FW_BUILD_DAY  14
+#define	FW_BUILD_DAY  29
 
 #define	SQRT_2	 1.414213562 
 

@@ -1891,7 +1891,7 @@ void calcRmsAngle(int id) {
 			meter[id].meter.Ibal[0] = meter[id].meter.Ibal[1] = 0;
 		}
 		else if (db.pt[id].wiring == WM_1LL2CT) {
-			meter[id].meter.Ibal[0] = meter[id].meter.Ibal[1] = fabs(meter[id].meter.I[3]-meter[id].cntl.I[0]) / meter[id].meter.I[3] * 100; 
+			meter[id].meter.Ibal[0] = meter[id].meter.Ibal[1] = (meter[id].meter.I[3] == 0) ? 0 : fabs(meter[id].meter.I[3]-meter[id].cntl.I[0]) / meter[id].meter.I[3] * 100; 
 		}	
 		else {
 			calcSeqComponent(meter[id].meter.I, meter[id].meter.Iangle, meter[id].meter.Izs);
@@ -1948,7 +1948,7 @@ void calcRmsAngle(int id) {
 			meter[id].meter.Ubal[0] = meter[id].meter.Ubal[1] = 0;
 		}
 		else if (db.pt[id].wiring == WM_1LL2CT) {
-			meter[id].meter.Ubal[0] = meter[id].meter.Ubal[1] = fabs(meter[id].meter.U[3]-meter[id].meter.U[0]) / meter[id].meter.U[3] * 100;
+			meter[id].meter.Ubal[0] = meter[id].meter.Ubal[1] = (meter[id].meter.U[3] == 0) ? 0 : fabs(meter[id].meter.U[3]-meter[id].meter.U[0]) / meter[id].meter.U[3] * 100;
 		}
 		else {
 			// 전압, 전류  불평형율 계산 
