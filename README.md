@@ -36,6 +36,7 @@ CycloneTCP(웹·Modbus TCP·FTP·mDNS·SNMP·MQTT) + RTX, 내장웹(web.c) + 외
 
 ### 2.1 툴체인
 - **Keil µVision4 `C:\Keil_v473`** 로 빌드한다. Keil_v5 / v5_29 는 헤더 누락·fat 링크 충돌로 실패
+- **SV300·SV400 을 동시에 빌드하지 않는다** — 26/12/29 동시 빌드 바이너리가 부팅 중 홀딩(단독 빌드는 정상). 하나씩 순서대로
 - 부트로더는 별도 프로젝트 `D:\PROJECT\SV300_boot`
 
 ### 2.2 프로젝트 · 타깃
@@ -96,7 +97,7 @@ CycloneTCP(웹·Modbus TCP·FTP·mDNS·SNMP·MQTT) + RTX, 내장웹(web.c) + 외
 | 영역 | 주소 | 용도 | 크기 | 사용 | 남음 |
 |---|---|---|---|---|---|
 | Flash Bank A — 부트로더 | 0x1A000000 | `SV300_boot` (약 67KB, 섹터 0~8) | 128KB | 약 67KB | 앱 배치 경계 — 쓰지 않음 |
-| **Flash Bank A — 앱** | 0x1A020000 | 펌웨어 코드·상수·초기값, 내장웹(gzip 36,616B) | 384KB (0x60000) | **363,088B** | **30,128B (29.4KB, 7.7%)** |
+| **Flash Bank A — 앱** | 0x1A020000 | 펌웨어 코드·상수·초기값, 내장웹(gzip 36,616B) | 384KB (0x60000) | **362,152B** | **31,064B (30.3KB, 7.9%)** |
 | Flash Bank B | 0x1B000000 | 미사용 | 512KB | 0 | 512KB — 앱 확장 후보(부트로더·scatter 변경 필요) |
 | EEPROM | 0x20040000 | 교정값 `METER_CAL`(836B, `storeHwSettings`) | 16KB | 836B | 약 15.2KB |
 | SRAM 0x2000 (RW_IRAM1) | 0x20000000 | RW/ZI 변수 | 64KB | 57,456B | 8,080B |
